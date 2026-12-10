@@ -18,6 +18,7 @@ var (
 	scheduleMessage string
 	scheduleAt      string
 	scheduleFiles   []string
+	scheduleMaxLate time.Duration
 )
 
 var scheduleCmd = &cobra.Command{
@@ -78,8 +79,12 @@ var scheduleListCmd = &cobra.Command{
 			return nil
 		}
 		for _, it := range items {
-			fmt.Printf("%s  [%s]  %s: %s%s\n",
-				it.At.Format("2006-01-02 15:04"), it.ID, it.Label, firstLine(it.Message), filesNote(it.Files))
+			state := ""
+			if it.Expired {
+				state = "  EXPIRED"
+			}
+			fmt.Printf("%s%s  [%s]  %s: %s%s\n",
+				it.At.Format("2006-01-02 15:04"), state, it.ID, it.Label, firstLine(it.Message), filesNote(it.Files))
 		}
 		return nil
 	},
@@ -104,34 +109,43 @@ var scheduleRunCmd = &cobra.Command{
 	Short: "Send the scheduled messages that are due, then exit",
 	Long: "Sends every due message in order and removes it from the store. A message\n" +
 		"that fails stays for the next run, and later messages to the same\n" +
-		"conversation wait with it. Prints nothing when nothing is due, so it can run\n" +
-		"every minute from a timer. Exits non-zero if any message failed.",
+		"conversation wait with it. A message more than --max-late overdue (the\n" +
+		"machine was off at its time) is not sent: it stays, marked expired, and holds\n" +
+		"back the rest of its conversation; drop it with `mm schedule rm <id>` or send\n" +
+		"it anyway with `mm schedule run --max-late 0`. Prints nothing when there is\n" +
+		"nothing to do, so it can run every minute from a timer. Exits non-zero if any\n" +
+		"message failed.",
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Context()
-		store, err := schedule.Load()
-		if err != nil {
-			return err
+		if scheduleMaxLate < 0 {
+			return fmt.Errorf("--max-late must be 0 (no limit) or positive")
 		}
-		if len(store.Due(time.Now())) == 0 {
-			return nil // nothing due: no connection to the server
-		}
-		mm, err := client.New(ctx)
-		if err != nil {
-			return err
-		}
-		out, err := schedule.Deliver(time.Now(), func(it schedule.Item) error {
+		var mm *client.MM // connect only when something is actually sent
+		out, err := schedule.Deliver(time.Now(), scheduleMaxLate, func(it schedule.Item) error {
+			if mm == nil {
+				c, err := client.New(ctx)
+				if err != nil {
+					return err
+				}
+				mm = c
+			}
 			_, err := mm.SendFilesToChannelID(ctx, it.ChannelID, it.Message, it.Files)
 			return err
 		})
 		failed := 0
 		for _, o := range out {
-			if o.Err != nil {
+			what := fmt.Sprintf("[%s]  %s: %s%s", o.Item.ID, o.Item.Label, firstLine(o.Item.Message), filesNote(o.Item.Files))
+			switch {
+			case o.Expired:
+				fmt.Printf("expired %s (due %s, more than %s ago; `mm schedule rm %s` drops it, `mm schedule run --max-late 0` sends it)\n",
+					what, o.Item.At.Format("2006-01-02 15:04"), scheduleMaxLate, o.Item.ID)
+			case o.Err != nil:
 				failed++
-				fmt.Printf("failed  [%s]  %s: %s%s (%v)\n", o.Item.ID, o.Item.Label, firstLine(o.Item.Message), filesNote(o.Item.Files), o.Err)
-				continue
+				fmt.Printf("failed  %s (%v)\n", what, o.Err)
+			default:
+				fmt.Printf("sent    %s\n", what)
 			}
-			fmt.Printf("sent    [%s]  %s: %s%s\n", o.Item.ID, o.Item.Label, firstLine(o.Item.Message), filesNote(o.Item.Files))
 		}
 		if err != nil {
 			return err
@@ -176,6 +190,8 @@ func init() {
 	scheduleAddCmd.Flags().StringArrayVarP(&scheduleFiles, "file", "f", nil, "Path to a file to attach (repeatable, max 10); copied now, so later changes to it don't matter")
 	scheduleAddCmd.Flags().StringVar(&scheduleAt, "at", "", "When to deliver: \"2006-01-02 15:04\", RFC3339, or \"+2h\" (required)")
 	scheduleAddCmd.MarkFlagRequired("at")
+
+	scheduleRunCmd.Flags().DurationVar(&scheduleMaxLate, "max-late", schedule.DefaultMaxLate, "Do not send messages more overdue than this (e.g. 30m, 4h); 0 = no limit, also sends expired ones")
 
 	scheduleCmd.AddCommand(scheduleAddCmd, scheduleListCmd, scheduleRmCmd, scheduleRunCmd)
 	rootCmd.AddCommand(scheduleCmd)

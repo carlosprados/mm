@@ -134,7 +134,7 @@ func TestDeliverAndCancelCleanUpCopies(t *testing.T) {
 		return nil
 	})
 	var gotFiles []string
-	_, err := Deliver(time.Now(), func(it Item) error {
+	_, err := Deliver(time.Now(), 0, func(it Item) error {
 		if it.ID == failing.ID {
 			return errors.New("boom")
 		}

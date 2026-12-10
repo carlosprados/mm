@@ -127,8 +127,9 @@ type scheduleMessageOut struct {
 }
 
 type manageScheduledIn struct {
-	Action string `json:"action" jsonschema:"one of: list, cancel, run (send what is due now)"`
-	ID     string `json:"id,omitempty" jsonschema:"scheduled post id (required for cancel)"`
+	Action  string `json:"action" jsonschema:"one of: list, cancel, run (send what is due now)"`
+	MaxLate string `json:"max_late,omitempty" jsonschema:"for run: do not send messages more overdue than this Go duration (default 2h); \"0\" = no limit, which also sends expired ones"`
+	ID      string `json:"id,omitempty" jsonschema:"scheduled post id (required for cancel)"`
 }
 
 type scheduledEntry struct {
@@ -136,7 +137,8 @@ type scheduledEntry struct {
 	ScheduledAt string   `json:"scheduled_at"`
 	ChannelID   string   `json:"channel_id"`
 	Message     string   `json:"message"`
-	Files       []string `json:"files,omitempty"` // attachment names
+	Files       []string `json:"files,omitempty"`   // attachment names
+	Expired     bool     `json:"expired,omitempty"` // too overdue when delivery ran: held, not sent
 }
 
 type deliveryEntry struct {
@@ -145,6 +147,7 @@ type deliveryEntry struct {
 	Message string   `json:"message"`
 	Files   []string `json:"files,omitempty"`
 	Sent    bool     `json:"sent"`
+	Expired bool     `json:"expired,omitempty"`
 	Error   string   `json:"error,omitempty"`
 }
 
@@ -333,7 +336,7 @@ func (s *Server) registerTools() {
 	mcpsdk.AddTool(s.srv,
 		&mcpsdk.Tool{
 			Name:        "manage_scheduled",
-			Description: "List or cancel your pending scheduled messages, or run delivery now. Side effects: cancel removes a stored scheduled message; run sends every due message in order (what `mm schedule run` does) and reports each in delivered.",
+			Description: "List or cancel your pending scheduled messages, or run delivery now. Side effects: cancel removes a stored scheduled message; run sends every due message in order (what `mm schedule run` does) and reports each in delivered. Messages more than max_late (default 2h) overdue are not sent but kept as expired, holding back the rest of their conversation.",
 		},
 		func(ctx context.Context, _ *mcpsdk.CallToolRequest, in manageScheduledIn) (*mcpsdk.CallToolResult, manageScheduledOut, error) {
 			out := manageScheduledOut{OK: true}
@@ -346,7 +349,15 @@ func (s *Server) registerTools() {
 					return nil, manageScheduledOut{}, err
 				}
 			case "run":
-				res, err := schedule.Deliver(time.Now(), func(it schedule.Item) error {
+				maxLate := schedule.DefaultMaxLate
+				if in.MaxLate != "" {
+					d, err := time.ParseDuration(in.MaxLate)
+					if err != nil || d < 0 {
+						return nil, manageScheduledOut{}, fmt.Errorf("max_late %q: use a duration like 30m or 4h, or 0 for no limit", in.MaxLate)
+					}
+					maxLate = d
+				}
+				res, err := schedule.Deliver(time.Now(), maxLate, func(it schedule.Item) error {
 					_, err := s.mm.SendFilesToChannelID(ctx, it.ChannelID, it.Message, it.Files)
 					return err
 				})
@@ -355,10 +366,13 @@ func (s *Server) registerTools() {
 				}
 				out.Delivered = []deliveryEntry{}
 				for _, o := range res {
-					e := deliveryEntry{ID: o.Item.ID, Label: o.Item.Label, Message: o.Item.Message, Files: baseNames(o.Item.Files), Sent: o.Err == nil}
+					e := deliveryEntry{ID: o.Item.ID, Label: o.Item.Label, Message: o.Item.Message, Files: baseNames(o.Item.Files), Sent: o.Err == nil && !o.Expired, Expired: o.Expired}
 					if o.Err != nil {
 						e.Error = o.Err.Error()
 						out.OK = false
+					}
+					if o.Expired {
+						e.Error = fmt.Sprintf("expired: more than %s overdue, not sent; cancel it or run with max_late \"0\" to send it", maxLate)
 					}
 					out.Delivered = append(out.Delivered, e)
 				}
@@ -381,6 +395,7 @@ func (s *Server) registerTools() {
 					ChannelID:   it.ChannelID,
 					Message:     it.Message,
 					Files:       baseNames(it.Files),
+					Expired:     it.Expired,
 				})
 			}
 			return nil, out, nil

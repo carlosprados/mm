@@ -243,6 +243,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		var cmds []tea.Cmd
 		reload := false
 		for _, o := range msg.outcomes {
+			if o.Expired {
+				m.status = "scheduled message expired, not sent (" + o.Item.Label + "): `s` to see it"
+				continue
+			}
 			if o.Err != nil {
 				// It stays in the store and is retried on the next tick.
 				m.status = "scheduled delivery failed (" + o.Item.Label + "): " + o.Err.Error()
@@ -1295,7 +1299,7 @@ func scheduleTickCmd() tea.Cmd {
 // removed as soon as it is sent.
 func (m Model) deliverDueCmd() tea.Cmd {
 	return func() tea.Msg {
-		out, err := schedule.Deliver(time.Now(), func(it schedule.Item) error {
+		out, err := schedule.Deliver(time.Now(), schedule.DefaultMaxLate, func(it schedule.Item) error {
 			_, err := m.mm.SendFilesToChannelID(m.ctx, it.ChannelID, it.Message, it.Files)
 			return err
 		})
