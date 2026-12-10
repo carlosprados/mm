@@ -1,6 +1,6 @@
 ---
 name: mm
-description: Read and write Mattermost from the shell with the `mm` CLI — read a channel or a DM, search messages across channels and DMs (by text, author, conversation and date), see what is unread across every channel (mentions first, without marking anything read), list the conversations waiting for the user's reply, send messages and DMs with file attachments, edit or delete your own messages, download the files people sent, schedule messages for later, list channels and team members, and manage short aliases for usernames. Also runs as an MCP server (`mm mcp`) with the same functions. Load whenever the task mentions Mattermost, a chat message, a DM or "mensaje directo", a channel like #town-square, a Mattermost permalink (https://host/team/pl/<id>), "qué me he perdido" / catching up on chat, "¿a quién tengo que contestar?" / pending replies, finding what someone said about something ("¿qué dijo X sobre Y?", "busca en Mattermost"), sending or downloading a file through the chat, or writing to a colleague. Use INSTEAD of calling the Mattermost REST API by hand.
+description: Read and write Mattermost from the shell with the `mm` CLI — read a channel or a DM, search messages across channels and DMs (by text, author, conversation and date), see what is unread across every channel (mentions first, without marking anything read), list the conversations waiting for the user's reply, send messages and DMs with file attachments, react to messages with emoji, edit or delete your own messages, download the files people sent, schedule messages for later, list channels and team members, and manage short aliases for usernames. Also runs as an MCP server (`mm mcp`) with the same functions. Load whenever the task mentions Mattermost, a chat message, a DM or "mensaje directo", a channel like #town-square, a Mattermost permalink (https://host/team/pl/<id>), "qué me he perdido" / catching up on chat, "¿a quién tengo que contestar?" / pending replies, finding what someone said about something ("¿qué dijo X sobre Y?", "busca en Mattermost"), sending or downloading a file through the chat, or writing to a colleague. Use INSTEAD of calling the Mattermost REST API by hand.
 ---
 
 # mm — Mattermost from the shell
@@ -147,6 +147,9 @@ mm send -u alex -f ./log.txt                       # attachments only, no body
 mm edit -u alex -m "Texto corregido"               # your last message there
 mm edit --post https://chat.acme.com/acme/pl/4rmsfuwfafyuiq9qkbcgzjg73y -m "…"
 mm delete -u alex --nth 2 --yes                    # only after the user confirmed it
+mm react 👍 -u alex                                 # alex's latest message in your DM
+mm react eyes --post <post-id|permalink>
+mm react 👍 -u alex --remove
 ```
 
 - Messages are Mattermost Markdown. For a body with quotes, backticks or several
@@ -166,6 +169,11 @@ mm delete -u alex --nth 2 --yes                    # only after the user confirm
 - You can only edit or delete **your own** messages. An edit cannot change
   attachments: to replace a wrong file, delete the message and send it again.
 - There are no thread replies yet: every message goes to the channel itself.
+- `mm react` with `-c`/`-u` targets the latest message from **someone else**
+  there; use `--post` for any other. The emoji is a glyph, a name (`thumbsup`,
+  `+1`, `white_check_mark`) or a custom emoji of the server; an unknown one fails
+  before anything is sent. Everyone sees the reaction, so it follows rule 2: react
+  when the user asked for it. It prints `Reacted :+1: to @alex: "…"`: report that.
 
 ## Downloading attachments
 
@@ -227,6 +235,7 @@ them instead of the CLI. They follow the same rules as above.
 | `mm channels` / `mm users` | `list_channels` / `list_users` |
 | `mm read` | `read_channel` (`channel` or `user`, `limit`, `mine_only`; returns `post_id` and `files`) |
 | `mm pending` | `list_pending` (`older`, `days`, `limit`) |
+| `mm react` | `react_message` (`emoji`; `post_id` or `channel`/`user`; `remove`) |
 | `mm search` | `search_messages` (`query`, `from`, `channel` or `user`, `after`/`before`/`on`, `limit`; returns `post_id`, `channel`, `permalink`) |
 | `mm unread` | `list_unread` (`limit`, `mentions_only`, `counts_only`) |
 | `mm send` | `send_message` (`files` are paths on the host running `mm mcp`) |
@@ -257,6 +266,8 @@ Errors go to stderr, prefixed `Error:`, and the exit code is 1.
 | `nothing to search` / `specify at most one of channel or user` | `mm search` needs text or a filter, and takes `-c` or `-u`, not both. |
 | `invalid … date` | `mm search` dates are `YYYY-MM-DD`. |
 | `invalid age` | `mm pending --older` takes `30m`, `4h`, `2d`. |
+| `unknown emoji` | Not a system emoji nor a custom one of the server: try the glyph or another name. |
+| `no message from anyone else in the last 50 posts` | `mm react -c/-u` found nobody else's message: use `--post`. |
 | `user not found` / `channel not found` | Wrong handle or slug: check `mm users`, `mm alias list`, `mm channels`. |
 | `no message of yours found in this channel` | `edit`/`delete` without `--post` found none of your posts in the last 50. |
 | `… is not a post ID or permalink` | The ref is not 26 characters or a `/pl/` link. |

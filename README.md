@@ -30,6 +30,7 @@ Built against Mattermost Server **11.6.x** using the official
 - **Search** messages across channels and DMs by text, author, conversation and date, with permalinks (`mm search`, MCP `search_messages`).
 - **What did I miss**: everything unread across channels and DMs, mentions first (`mm unread`, MCP `list_unread` / `catch_up`) — without marking anything as read.
 - Send a message to a channel **or** a direct message to a user.
+- React to a message with an emoji (glyph, name or custom): `mm react`, MCP `react_message`, the TUI (`+`).
 - Attach files to a message: `mm send -f`, the TUI (`ctrl+o`) or MCP `send_message.files`.
 - Download the files people send you: `mm download`, the TUI (`i`) or MCP `download_file` — never overwrites.
 - Resolves user IDs to `@usernames` in batch — no opaque UUIDs.
@@ -275,6 +276,21 @@ mm pending --older 4h
 
 `--json` emits `channel`, `type`, `mention`, `waiting_since`, `count`,
 `truncated`, `permalink` and `messages` (same fields as `mm read --json`).
+
+### `mm react` — react with an emoji
+
+Adds your reaction to the latest message from someone else in a channel (`-c`)
+or DM (`-u`), or to any post with `--post` (ID or permalink). `--remove` takes it
+away. The emoji is a glyph (`👍`), a name (`thumbsup`, `+1`), `:name:` or a
+custom emoji of the server; names come from Mattermost's own emoji set, so an
+unknown one is refused before anything is sent.
+
+```bash
+mm react 👍 -u alexandra.hernandez
+# Reacted :+1: to @alexandra.hernandez: "¿Lo revisas cuando puedas?"
+mm react white_check_mark --post https://chat.acme.com/acme/pl/4rmsfuwfafyuiq9qkbcgzjg73y
+mm react 👍 -u alexandra.hernandez --remove
+```
 
 ### `mm search` — find messages
 
@@ -626,6 +642,7 @@ npx @modelcontextprotocol/inspector mm mcp
 | `mm users`       | `list_users`   | `mm://team/users`                           | —                                                         |
 | `mm read` (`-u`, `--ids`, `--mine`, `--json`) | `read_channel` (`user`, `mine_only`) | `mm://channel/{name}/messages?limit={n}` | feeds `summarize_channel`, `draft_reply`, `daily_digest`  |
 | `mm unread` (`--mentions`, `--counts`) | `list_unread` (`mentions_only`, `counts_only`) | `mm://team/unread` | `catch_up`                                 |
+| `mm react`       | `react_message`   | —                                        | —                                                         |
 | `mm pending`     | `list_pending`    | —                                        | —                                                         |
 | `mm search`      | `search_messages` | —                                        | —                                                         |
 | `mm send`        | `send_message` | —                                           | —                                                         |
@@ -711,6 +728,7 @@ mm/
 │   ├── read.go
 │   ├── search.go
 │   ├── pending.go
+│   ├── react.go
 │   ├── unread.go
 │   ├── send.go
 │   ├── edit.go
@@ -731,7 +749,8 @@ mm/
     │   ├── download.go   — Attachment, DownloadFile (shared by CLI/TUI/MCP)
     │   ├── unread.go     — Unread: the "what did I miss" reader (shared by CLI/MCP)
     │   ├── search.go     — Search, BuildSearchTerms, Permalink (shared by CLI/MCP)
-    │   └── pending.go    — Pending, MentionsUser, ParseAge (shared by CLI/MCP)
+    │   ├── pending.go    — Pending, MentionsUser, ParseAge (shared by CLI/MCP)
+    │   └── react.go      — ReactTo, EmojiName (shared by CLI/MCP)
     ├── config/           — Persisted session (XDG, 0600)
     │   └── config.go
     ├── schedule/         — client-side scheduled messages (XDG, 0600)
@@ -745,7 +764,8 @@ mm/
     │   ├── unread.go     — list_unread, mm://team/unread, catch_up
     │   ├── download.go   — download_file
     │   ├── search.go     — search_messages
-    │   └── pending.go    — list_pending
+    │   ├── pending.go    — list_pending
+    │   └── react.go      — react_message
     └── tui/              — interactive terminal UI (Bubble Tea)
         ├── model.go
         ├── update.go

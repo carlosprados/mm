@@ -424,6 +424,7 @@ func (s *Server) registerTools() {
 	s.registerDownloadTool()
 	s.registerSearchTool()
 	s.registerPendingTool()
+	s.registerReactTool()
 }
 
 // resolvePost turns a tool's post targeting arguments into a post ID: an
