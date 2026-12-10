@@ -1,8 +1,10 @@
 // Package schedule persists messages to be delivered later. Because this
 // Mattermost server has no scheduled-posts license, delivery is done by mm
-// itself (the TUI's delivery loop), not the server — so messages are only sent
-// while `mm tui` is running. The store is the shared source of truth for the
-// CLI, the TUI and the MCP server.
+// itself, not the server: Deliver sends what is due, and it is run by
+// `mm schedule run` (from a systemd timer, cron or a loop), by the TUI's
+// delivery loop and by the MCP server. The store is the shared source of truth
+// for all of them; every change goes through Update, under a file lock, so
+// concurrent mm processes neither lose an edit nor send a message twice.
 package schedule
 
 import (
@@ -64,7 +66,9 @@ func Load() (*Store, error) {
 	return &s, nil
 }
 
-// Save writes the store with mode 0600 (message bodies may be private).
+// Save writes the store with mode 0600 (message bodies may be private). It
+// writes a temporary file and renames it, so a crash never leaves a truncated
+// store. Callers that load-modify-save should use Update instead.
 func (s *Store) Save() error {
 	p, err := Path()
 	if err != nil {
@@ -77,10 +81,91 @@ func (s *Store) Save() error {
 	if err != nil {
 		return fmt.Errorf("could not encode scheduled: %w", err)
 	}
-	if err := os.WriteFile(p, data, 0o600); err != nil {
+	tmp := p + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return fmt.Errorf("could not write scheduled %s: %w", tmp, err)
+	}
+	if err := os.Rename(tmp, p); err != nil {
 		return fmt.Errorf("could not write scheduled %s: %w", p, err)
 	}
 	return nil
+}
+
+// Update loads the store under an exclusive file lock, applies fn and saves the
+// result if fn succeeds. The lock is held across processes (CLI, TUI, MCP,
+// `mm schedule run`), so no change is lost and no item is delivered twice.
+func Update(fn func(*Store) error) error {
+	unlock, err := lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	s, err := Load()
+	if err != nil {
+		return err
+	}
+	if err := fn(s); err != nil {
+		return err
+	}
+	return s.Save()
+}
+
+// lock takes the store's lock file (scheduled.json.lock), creating it if needed.
+func lock() (func(), error) {
+	p, err := Path()
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return nil, fmt.Errorf("could not create config dir: %w", err)
+	}
+	f, err := os.OpenFile(p+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("could not open schedule lock: %w", err)
+	}
+	if err := lockFile(f); err != nil {
+		f.Close()
+		return nil, fmt.Errorf("could not lock the schedule: %w", err)
+	}
+	return func() { _ = unlockFile(f); f.Close() }, nil
+}
+
+// Outcome is the result of trying to deliver one due item.
+type Outcome struct {
+	Item Item
+	Err  error // nil when sent; the item then left the store
+}
+
+// Deliver sends every item due at now with send, oldest first and, for equal
+// times, in the order they were scheduled. Each sent item is removed and the
+// store saved before the next send, so a crash never sends a message twice.
+// A failed item stays in the store to be retried on the next run, and the
+// later items for the same channel wait with it, so a conversation never
+// arrives out of order. Outcomes list what was sent and what failed.
+func Deliver(now time.Time, send func(Item) error) ([]Outcome, error) {
+	var out []Outcome
+	err := Update(func(s *Store) error {
+		blocked := map[string]bool{}
+		for _, it := range s.Due(now) {
+			if blocked[it.ChannelID] {
+				continue
+			}
+			if err := send(it); err != nil {
+				blocked[it.ChannelID] = true
+				out = append(out, Outcome{Item: it, Err: err})
+				continue
+			}
+			out = append(out, Outcome{Item: it})
+			if err := s.Remove(it.ID); err != nil {
+				return err
+			}
+			if err := s.Save(); err != nil {
+				return fmt.Errorf("sent %s but could not save the schedule: %w", it.ID, err)
+			}
+		}
+		return nil
+	})
+	return out, err
 }
 
 // Add appends a pending message. channelID is the resolved delivery target;
@@ -111,10 +196,11 @@ func (s *Store) Remove(id string) error {
 	return fmt.Errorf("scheduled message %q not found", id)
 }
 
-// Due returns items whose delivery time has arrived (At <= now).
+// Due returns items whose delivery time has arrived (At <= now), in delivery
+// order (see Sorted).
 func (s *Store) Due(now time.Time) []Item {
 	var due []Item
-	for _, it := range s.Items {
+	for _, it := range s.Sorted() {
 		if !it.At.After(now) {
 			due = append(due, it)
 		}
@@ -122,11 +208,12 @@ func (s *Store) Due(now time.Time) []Item {
 	return due
 }
 
-// Sorted returns the items ordered by delivery time.
+// Sorted returns the items ordered by delivery time; items due at the same time
+// keep the order they were scheduled in.
 func (s *Store) Sorted() []Item {
 	out := make([]Item, len(s.Items))
 	copy(out, s.Items)
-	sort.Slice(out, func(i, j int) bool { return out[i].At.Before(out[j].At) })
+	sort.SliceStable(out, func(i, j int) bool { return out[i].At.Before(out[j].At) })
 	return out
 }
 

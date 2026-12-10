@@ -219,7 +219,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case scheduleTickMsg:
-		cmds := append(m.deliverDueCmds(), scheduleTickCmd())
+		cmds := []tea.Cmd{scheduleTickCmd()}
+		if !m.delivering {
+			m.delivering = true
+			cmds = append(cmds, m.deliverDueCmd())
+		}
 		if m.idleForReload() {
 			cmds = append(cmds, m.loadChannelsCmd()) // refresh unread state
 		}
@@ -231,15 +235,24 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(cmds...)
 
 	case scheduledDeliveredMsg:
-		delete(m.deliveringIDs, msg.id)
+		m.delivering = false
 		if msg.err != nil {
-			m.status = "scheduled delivery failed (" + msg.label + "): " + msg.err.Error()
-			return m, nil // leave it in the store to retry next tick
+			m.status = "scheduled delivery failed: " + msg.err.Error()
+			return m, nil
 		}
-		m.status = "delivered scheduled message → " + msg.label
-		cmds := []tea.Cmd{removeScheduledCmd(msg.id)}
-		if msg.channelID == m.activeChannelID {
-			cmds = append(cmds, m.loadPostsCmd(msg.channelID))
+		var cmds []tea.Cmd
+		reload := false
+		for _, o := range msg.outcomes {
+			if o.Err != nil {
+				// It stays in the store and is retried on the next tick.
+				m.status = "scheduled delivery failed (" + o.Item.Label + "): " + o.Err.Error()
+				continue
+			}
+			m.status = "delivered scheduled message → " + o.Item.Label
+			reload = reload || o.Item.ChannelID == m.activeChannelID
+		}
+		if reload {
+			cmds = append(cmds, m.loadPostsCmd(m.activeChannelID))
 		}
 		return m, tea.Batch(cmds...)
 
@@ -1086,18 +1099,12 @@ func (m Model) handleScheduleViewKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		id := m.scheduleView[m.scheduleViewCursor].ID
-		store, err := schedule.Load()
-		if err == nil {
-			if err = store.Remove(id); err == nil {
-				err = store.Save()
-			}
-		}
-		if err != nil {
+		if err := schedule.Update(func(s *schedule.Store) error { return s.Remove(id) }); err != nil {
 			m.status = "cancel error: " + err.Error()
 			return m, nil
 		}
 		// Reload the view from disk and clamp the cursor.
-		if store, err = schedule.Load(); err == nil {
+		if store, err := schedule.Load(); err == nil {
 			m.scheduleView = store.Sorted()
 		}
 		if m.scheduleViewCursor >= len(m.scheduleView) && m.scheduleViewCursor > 0 {
@@ -1268,14 +1275,11 @@ func (m Model) editCmd(channelID, postID, text string) tea.Cmd {
 // scheduleTick loop while the TUI runs.
 func (m Model) scheduleCmd(channelID, label, text string, at time.Time) tea.Cmd {
 	return func() tea.Msg {
-		store, err := schedule.Load()
+		err := schedule.Update(func(s *schedule.Store) error {
+			_, err := s.Add(channelID, label, text, at)
+			return err
+		})
 		if err != nil {
-			return scheduledMsg{err: err}
-		}
-		if _, err := store.Add(channelID, label, text, at); err != nil {
-			return scheduledMsg{err: err}
-		}
-		if err := store.Save(); err != nil {
 			return scheduledMsg{err: err}
 		}
 		return scheduledMsg{when: at.Format("2006-01-02 15:04")}
@@ -1288,43 +1292,16 @@ func scheduleTickCmd() tea.Cmd {
 	})
 }
 
-// deliverDueCmds loads the store and returns a delivery command for each due
-// item not already in flight, marking them so they aren't dispatched twice.
-func (m *Model) deliverDueCmds() []tea.Cmd {
-	store, err := schedule.Load()
-	if err != nil {
-		return nil
-	}
-	var cmds []tea.Cmd
-	for _, it := range store.Due(time.Now()) {
-		if m.deliveringIDs[it.ID] {
-			continue
-		}
-		m.deliveringIDs[it.ID] = true
-		cmds = append(cmds, m.deliverScheduledCmd(it))
-	}
-	return cmds
-}
-
-func (m Model) deliverScheduledCmd(it schedule.Item) tea.Cmd {
+// deliverDueCmd sends the due scheduled messages with schedule.Deliver, the
+// same delivery `mm schedule run` does: in order, under the store lock, each
+// removed as soon as it is sent.
+func (m Model) deliverDueCmd() tea.Cmd {
 	return func() tea.Msg {
-		err := error(nil)
-		if _, e := m.mm.SendToChannelID(m.ctx, it.ChannelID, it.Message); e != nil {
-			err = e
-		}
-		return scheduledDeliveredMsg{id: it.ID, label: it.Label, channelID: it.ChannelID, err: err}
-	}
-}
-
-func removeScheduledCmd(id string) tea.Cmd {
-	return func() tea.Msg {
-		store, err := schedule.Load()
-		if err != nil {
-			return nil
-		}
-		_ = store.Remove(id)
-		_ = store.Save()
-		return nil
+		out, err := schedule.Deliver(time.Now(), func(it schedule.Item) error {
+			_, err := m.mm.SendToChannelID(m.ctx, it.ChannelID, it.Message)
+			return err
+		})
+		return scheduledDeliveredMsg{outcomes: out, err: err}
 	}
 }
 

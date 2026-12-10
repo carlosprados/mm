@@ -205,13 +205,20 @@ mm schedule add -u alex -m "Recuerda la demo" --at "2026-06-09 09:00"
 mm schedule add -c dev-backend -m "…" --at "+2h"      # also RFC3339, or "15:04" today
 mm schedule list                                       # pending, with ids
 mm schedule rm <id>
+mm schedule run                                        # send what is due now, then exit
 ```
 
-**Delivery is client-side**: the CLI only records the message
-(`$XDG_CONFIG_HOME/mm/scheduled.json`), and it is sent by `mm tui` while the TUI
-runs. Overdue messages go out when the TUI next starts. Tell the user so: a
-scheduled message does not go out at its time unless the TUI is open. Scheduled
-messages are text only, with no attachments.
+**Delivery is client-side** (the server has no scheduled-posts license): `add`
+only records the message in `$XDG_CONFIG_HOME/mm/scheduled.json`, and
+`mm schedule run` sends what is due. It is meant to run every minute from a
+systemd user timer (`mm-schedule.timer`) or cron; a running `mm tui` delivers
+too. Before promising that a message will go out, check that something delivers:
+`systemctl --user is-active mm-schedule.timer` should print `active`; if not,
+tell the user the message will not go out at its time. Messages due at the same
+time go out in the order they were scheduled, so a conversation split into
+several messages arrives in order; a failed one stays scheduled and holds back
+the later ones to the same conversation. Overdue messages go out on the next run.
+Scheduled messages are text only, with no attachments.
 
 ## Status
 

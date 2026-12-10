@@ -125,7 +125,7 @@ type scheduleMessageOut struct {
 }
 
 type manageScheduledIn struct {
-	Action string `json:"action" jsonschema:"one of: list, cancel"`
+	Action string `json:"action" jsonschema:"one of: list, cancel, run (send what is due now)"`
 	ID     string `json:"id,omitempty" jsonschema:"scheduled post id (required for cancel)"`
 }
 
@@ -136,8 +136,17 @@ type scheduledEntry struct {
 	Message     string `json:"message"`
 }
 
+type deliveryEntry struct {
+	ID      string `json:"id"`
+	Label   string `json:"label"`
+	Message string `json:"message"`
+	Sent    bool   `json:"sent"`
+	Error   string `json:"error,omitempty"`
+}
+
 type manageScheduledOut struct {
 	OK        bool             `json:"ok"`
+	Delivered []deliveryEntry  `json:"delivered,omitempty"` // only for action run
 	Scheduled []scheduledEntry `json:"scheduled"`
 }
 
@@ -290,7 +299,7 @@ func (s *Server) registerTools() {
 	mcpsdk.AddTool(s.srv,
 		&mcpsdk.Tool{
 			Name:        "schedule_message",
-			Description: "Schedule a message for later delivery. Provide either channel or user, plus a delivery time. Stored locally; delivered by mm while `mm tui` is running (this server has no scheduled-posts license).",
+			Description: "Schedule a message for later delivery. Provide either channel or user, plus a delivery time. Stored locally and delivered by mm itself (this server has no scheduled-posts license): by `mm schedule run`, normally from a systemd timer every minute, or by a running `mm tui`.",
 		},
 		func(ctx context.Context, _ *mcpsdk.CallToolRequest, in scheduleMessageIn) (*mcpsdk.CallToolResult, scheduleMessageOut, error) {
 			at, err := schedule.ParseTime(in.At)
@@ -301,19 +310,16 @@ func (s *Server) registerTools() {
 			if err != nil {
 				return nil, scheduleMessageOut{}, err
 			}
-			store, err := schedule.Load()
-			if err != nil {
-				return nil, scheduleMessageOut{}, err
-			}
 			label := in.Channel
 			if in.User != "" {
 				label = "@" + in.User
 			}
-			it, err := store.Add(channelID, label, in.Message, at)
+			var it schedule.Item
+			err = schedule.Update(func(st *schedule.Store) error {
+				it, err = st.Add(channelID, label, in.Message, at)
+				return err
+			})
 			if err != nil {
-				return nil, scheduleMessageOut{}, err
-			}
-			if err := store.Save(); err != nil {
 				return nil, scheduleMessageOut{}, err
 			}
 			return nil, scheduleMessageOut{OK: true, ID: it.ID, ScheduledAt: at.Format(time.RFC3339)}, nil
@@ -323,32 +329,47 @@ func (s *Server) registerTools() {
 	mcpsdk.AddTool(s.srv,
 		&mcpsdk.Tool{
 			Name:        "manage_scheduled",
-			Description: "List or cancel your pending scheduled messages. Side effect (cancel): removes a stored scheduled message.",
+			Description: "List or cancel your pending scheduled messages, or run delivery now. Side effects: cancel removes a stored scheduled message; run sends every due message in order (what `mm schedule run` does) and reports each in delivered.",
 		},
 		func(ctx context.Context, _ *mcpsdk.CallToolRequest, in manageScheduledIn) (*mcpsdk.CallToolResult, manageScheduledOut, error) {
-			store, err := schedule.Load()
-			if err != nil {
-				return nil, manageScheduledOut{}, err
-			}
+			out := manageScheduledOut{OK: true}
 			switch in.Action {
 			case "cancel":
 				if in.ID == "" {
 					return nil, manageScheduledOut{}, fmt.Errorf("id is required to cancel")
 				}
-				if err := store.Remove(in.ID); err != nil {
+				if err := schedule.Update(func(st *schedule.Store) error { return st.Remove(in.ID) }); err != nil {
 					return nil, manageScheduledOut{}, err
 				}
-				if err := store.Save(); err != nil {
+			case "run":
+				res, err := schedule.Deliver(time.Now(), func(it schedule.Item) error {
+					_, err := s.mm.SendToChannelID(ctx, it.ChannelID, it.Message)
+					return err
+				})
+				if err != nil {
 					return nil, manageScheduledOut{}, err
+				}
+				out.Delivered = []deliveryEntry{}
+				for _, o := range res {
+					e := deliveryEntry{ID: o.Item.ID, Label: o.Item.Label, Message: o.Item.Message, Sent: o.Err == nil}
+					if o.Err != nil {
+						e.Error = o.Err.Error()
+						out.OK = false
+					}
+					out.Delivered = append(out.Delivered, e)
 				}
 			case "list", "":
 				// fall through to return current state
 			default:
-				return nil, manageScheduledOut{}, fmt.Errorf("unknown action %q (use list or cancel)", in.Action)
+				return nil, manageScheduledOut{}, fmt.Errorf("unknown action %q (use list, cancel or run)", in.Action)
+			}
+			store, err := schedule.Load()
+			if err != nil {
+				return nil, manageScheduledOut{}, err
 			}
 
 			items := store.Sorted()
-			out := manageScheduledOut{OK: true, Scheduled: make([]scheduledEntry, 0, len(items))}
+			out.Scheduled = make([]scheduledEntry, 0, len(items))
 			for _, it := range items {
 				out.Scheduled = append(out.Scheduled, scheduledEntry{
 					ID:          it.ID,

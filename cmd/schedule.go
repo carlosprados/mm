@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -20,10 +21,11 @@ var (
 var scheduleCmd = &cobra.Command{
 	Use:   "schedule",
 	Short: "Schedule messages to be delivered later",
-	Long: "Scheduled messages are stored locally and delivered by mm while `mm tui`\n" +
-		"is running (this server has no scheduled-posts license, so delivery is\n" +
-		"client-side). They are not sent if the TUI is not running at the due time;\n" +
-		"overdue messages are delivered the next time the TUI starts.",
+	Long: "Scheduled messages are stored locally and delivered by mm itself (this server\n" +
+		"has no scheduled-posts license). `mm schedule run` sends whatever is due and\n" +
+		"exits: run it every minute from a systemd user timer or cron so messages go\n" +
+		"out with nothing open. `mm tui` also delivers while it runs. Overdue messages\n" +
+		"are sent on the next run.",
 }
 
 var scheduleAddCmd = &cobra.Command{
@@ -44,19 +46,16 @@ var scheduleAddCmd = &cobra.Command{
 			return err
 		}
 
-		store, err := schedule.Load()
-		if err != nil {
+		var it schedule.Item
+		err = schedule.Update(func(s *schedule.Store) error {
+			it, err = s.Add(channelID, scheduleTarget(), scheduleMessage, at)
 			return err
-		}
-		it, err := store.Add(channelID, scheduleTarget(), scheduleMessage, at)
+		})
 		if err != nil {
-			return err
-		}
-		if err := store.Save(); err != nil {
 			return err
 		}
 		fmt.Printf("Scheduled for %s (id %s).\n", at.Format("2006-01-02 15:04"), it.ID)
-		fmt.Println("Note: delivered while `mm tui` is running.")
+		fmt.Println("Note: delivered by `mm schedule run` (timer) or a running `mm tui`.")
 		return nil
 	},
 }
@@ -90,17 +89,54 @@ var scheduleRmCmd = &cobra.Command{
 	Short:   "Cancel a scheduled message",
 	Args:    cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if err := schedule.Update(func(s *schedule.Store) error { return s.Remove(args[0]) }); err != nil {
+			return err
+		}
+		fmt.Println("Scheduled message cancelled.")
+		return nil
+	},
+}
+
+var scheduleRunCmd = &cobra.Command{
+	Use:   "run",
+	Short: "Send the scheduled messages that are due, then exit",
+	Long: "Sends every due message in order and removes it from the store. A message\n" +
+		"that fails stays for the next run, and later messages to the same\n" +
+		"conversation wait with it. Prints nothing when nothing is due, so it can run\n" +
+		"every minute from a timer. Exits non-zero if any message failed.",
+	Args: cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		ctx := cmd.Context()
 		store, err := schedule.Load()
 		if err != nil {
 			return err
 		}
-		if err := store.Remove(args[0]); err != nil {
+		if len(store.Due(time.Now())) == 0 {
+			return nil // nothing due: no connection to the server
+		}
+		mm, err := client.New(ctx)
+		if err != nil {
 			return err
 		}
-		if err := store.Save(); err != nil {
+		out, err := schedule.Deliver(time.Now(), func(it schedule.Item) error {
+			_, err := mm.SendToChannelID(ctx, it.ChannelID, it.Message)
+			return err
+		})
+		failed := 0
+		for _, o := range out {
+			if o.Err != nil {
+				failed++
+				fmt.Printf("failed  [%s]  %s: %s (%v)\n", o.Item.ID, o.Item.Label, firstLine(o.Item.Message), o.Err)
+				continue
+			}
+			fmt.Printf("sent    [%s]  %s: %s\n", o.Item.ID, o.Item.Label, firstLine(o.Item.Message))
+		}
+		if err != nil {
 			return err
 		}
-		fmt.Println("Scheduled message cancelled.")
+		if failed > 0 {
+			return fmt.Errorf("%d scheduled message(s) failed; they stay scheduled for the next run", failed)
+		}
 		return nil
 	},
 }
@@ -127,6 +163,6 @@ func init() {
 	scheduleAddCmd.MarkFlagRequired("message")
 	scheduleAddCmd.MarkFlagRequired("at")
 
-	scheduleCmd.AddCommand(scheduleAddCmd, scheduleListCmd, scheduleRmCmd)
+	scheduleCmd.AddCommand(scheduleAddCmd, scheduleListCmd, scheduleRmCmd, scheduleRunCmd)
 	rootCmd.AddCommand(scheduleCmd)
 }

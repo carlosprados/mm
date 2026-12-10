@@ -450,18 +450,61 @@ The whole file is held in memory while downloading.
 ### `mm schedule` — send messages later
 
 > This server has no scheduled-posts license, so delivery is done by **mm
-> itself**: scheduled messages are stored locally
-> (`$XDG_CONFIG_HOME/mm/scheduled.json`) and delivered by the **TUI while it is
-> running**. If the TUI is not running at the due time, the message is sent the
-> next time the TUI starts (overdue messages are caught up). `mm schedule add`
-> from the CLI only records the message.
+> itself**: `mm schedule add` stores the message locally
+> (`$XDG_CONFIG_HOME/mm/scheduled.json`) and **`mm schedule run`** sends whatever
+> is due and exits. Run it every minute from a timer (below) and messages go out
+> with nothing open; a running `mm tui` delivers too. Overdue messages are sent
+> on the next run.
 
 ```bash
 mm schedule add -c dev-backend -m "Buenos días, recordad la demo" --at "2026-06-09 09:00"
 mm schedule add -u alex -m "Te llamo en un rato" --at "+2h"
 mm schedule list
 mm schedule rm <id>
+mm schedule run      # send what is due now (prints nothing when nothing is due)
 ```
+
+Delivery guarantees:
+- messages due at the same time go out in the order they were scheduled;
+- each one leaves the store as soon as it is sent, so a crash never sends it twice;
+- a failed message stays for the next run, and later messages to the same
+  conversation wait behind it, so a conversation never arrives out of order;
+- every change to the store is made under a file lock, so the timer, the TUI,
+  the CLI and the MCP server can run at the same time.
+
+**systemd user timer** (Linux), running every minute:
+
+```ini
+# ~/.config/systemd/user/mm-schedule.service
+[Unit]
+Description=Send due mm scheduled messages
+
+[Service]
+Type=oneshot
+ExecStart=/path/to/mm schedule run
+
+# ~/.config/systemd/user/mm-schedule.timer
+[Unit]
+Description=Run mm schedule run every minute
+
+[Timer]
+OnCalendar=*-*-* *:*:00
+AccuracySec=1s
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+```
+
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now mm-schedule.timer
+loginctl enable-linger "$USER"     # keep the timer running while you are logged out
+journalctl --user -u mm-schedule   # what was sent
+```
+
+On macOS use a launchd agent with `StartInterval` 60; elsewhere, cron
+(`* * * * * /path/to/mm schedule run`).
 
 `--at` accepts `"2006-01-02 15:04"` (local), RFC3339, `"15:04"` (today), or a
 relative `"+2h"` / `"+90m"`.
@@ -667,7 +710,7 @@ npx @modelcontextprotocol/inspector mm mcp
 | `mm delete` / `rm` | `delete_message` | —                                        | —                                                         |
 | `mm download` / `dl` | `download_file` | —                                         | —                                                         |
 | `mm schedule add`| `schedule_message` | —                                       | —                                                         |
-| `mm schedule list/rm` | `manage_scheduled` | —                                  | —                                                         |
+| `mm schedule list/rm/run` | `manage_scheduled` | —                                  | —                                                         |
 | `mm alias`       | `manage_alias` | —                                           | —                                                         |
 | `mm whoami`      | `whoami`       | —                                           | —                                                         |
 | `mm login/logout`| _host-side only_ — MCP reuses the saved session | — | —                                                |
