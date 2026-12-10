@@ -245,6 +245,12 @@ func (m Model) scheduleViewBody() string {
 	for i, it := range m.scheduleView {
 		line := fmt.Sprintf("%s  →  %s: %s",
 			it.At.Format("2006-01-02 15:04"), it.Label, firstLineTUI(it.Message))
+		if n := len(it.Files); n > 0 {
+			line += fmt.Sprintf("  [+%d file(s)]", n)
+		}
+		if it.Expired {
+			line += "  EXPIRED (not sent; x drops it)"
+		}
 		if i == m.scheduleViewCursor {
 			line = emojiSelStyle.Render(line)
 		}

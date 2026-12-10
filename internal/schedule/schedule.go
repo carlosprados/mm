@@ -30,6 +30,9 @@ type Item struct {
 	// FilesDir()/<id>, so moving or deleting the originals changes nothing.
 	Files []string  `json:"files,omitempty"`
 	At    time.Time `json:"at"`
+	// Expired is set when delivery found it more than the allowed lateness
+	// overdue: it is kept, unsent, until cancelled or sent with no limit.
+	Expired bool `json:"expired,omitempty"`
 }
 
 // MaxFiles mirrors the Mattermost limit on attachments per post (the same
@@ -150,24 +153,47 @@ func lock() (func(), error) {
 	return func() { _ = unlockFile(f); f.Close() }, nil
 }
 
+// DefaultMaxLate is how overdue a message may be and still go out: past it,
+// Deliver holds it as expired instead of sending it hours late (a "good
+// morning" at 6 pm because the machine was off in the morning).
+const DefaultMaxLate = 2 * time.Hour
+
 // Outcome is the result of trying to deliver one due item.
 type Outcome struct {
-	Item Item
-	Err  error // nil when sent; the item then left the store
+	Item    Item
+	Err     error // nil when sent; the item then left the store
+	Expired bool  // not sent: more than maxLate overdue; it stays, marked expired
 }
 
 // Deliver sends every item due at now with send, oldest first and, for equal
 // times, in the order they were scheduled. Each sent item is removed and the
 // store saved before the next send, so a crash never sends a message twice.
-// A failed item stays in the store to be retried on the next run, and the
-// later items for the same channel wait with it, so a conversation never
-// arrives out of order. Outcomes list what was sent and what failed.
-func Deliver(now time.Time, send func(Item) error) ([]Outcome, error) {
+//
+// An item more than maxLate overdue is not sent: it stays in the store marked
+// Expired (reported once, the run that marks it) until it is cancelled, or
+// sent anyway by a run with maxLate 0 (no limit).
+//
+// A failed or expired item holds back the later items for the same channel,
+// so a conversation never arrives out of order or with a gap; they wait (and in
+// time expire) behind it. Outcomes list what was sent, failed or expired.
+func Deliver(now time.Time, maxLate time.Duration, send func(Item) error) ([]Outcome, error) {
+	// Cheap check without the lock: a timer runs this every minute, and most
+	// runs have nothing due, so they should neither lock nor rewrite the store.
+	if s, err := Load(); err != nil || len(s.Due(now)) == 0 {
+		return nil, err
+	}
 	var out []Outcome
 	err := Update(func(s *Store) error {
 		blocked := map[string]bool{}
 		for _, it := range s.Due(now) {
-			if blocked[it.ChannelID] {
+			late := maxLate > 0 && now.Sub(it.At) > maxLate
+			if late && !it.Expired {
+				s.markExpired(it.ID)
+				it.Expired = true
+				out = append(out, Outcome{Item: it, Expired: true})
+			}
+			if late || blocked[it.ChannelID] {
+				blocked[it.ChannelID] = true
 				continue
 			}
 			if err := send(it); err != nil {
@@ -187,6 +213,14 @@ func Deliver(now time.Time, send func(Item) error) ([]Outcome, error) {
 		return nil
 	})
 	return out, err
+}
+
+func (s *Store) markExpired(id string) {
+	for i := range s.Items {
+		if s.Items[i].ID == id {
+			s.Items[i].Expired = true
+		}
+	}
 }
 
 // Add appends a pending message. channelID is the resolved delivery target;
