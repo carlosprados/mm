@@ -360,14 +360,10 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	// Ctrl+T schedules the composed message for later delivery.
 	case key.Matches(msg, m.keys.Schedule) && m.focus == focusComposer:
-		if strings.TrimSpace(m.composer.Value()) == "" || m.activeChannelID == "" {
+		if (strings.TrimSpace(m.composer.Value()) == "" && len(m.pendingFiles) == 0) || m.activeChannelID == "" {
 			return m, nil
 		}
-		// The schedule store carries text only, like `mm schedule` / schedule_message.
-		if len(m.pendingFiles) > 0 {
-			m.status = "scheduled messages can't carry attachments — ctrl+s sends now"
-			return m, nil
-		}
+		// Queued attachments go with it, like `mm schedule add -f`.
 		m.scheduleMode = true
 		m.scheduleInput.SetValue("")
 		m.scheduleInput.Focus()
@@ -676,15 +672,17 @@ func (m Model) handleScheduleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		text := strings.TrimSpace(m.composer.Value())
 		m.scheduleMode = false
 		m.scheduleInput.Blur()
-		if text == "" || m.activeChannelID == "" {
+		if (text == "" && len(m.pendingFiles) == 0) || m.activeChannelID == "" {
 			m.status = "nothing to schedule"
 			return m, nil
 		}
 		ch := m.activeChannelID
 		label := m.activeChannelName
+		files := m.pendingFiles
 		m.composer.Reset()
+		m.pendingFiles = nil
 		m.status = "scheduling…"
-		return m, m.scheduleCmd(ch, label, text, at)
+		return m, m.scheduleCmd(ch, label, text, files, at)
 	case "esc":
 		m.scheduleMode = false
 		m.scheduleInput.Blur()
@@ -1099,7 +1097,7 @@ func (m Model) handleScheduleViewKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		id := m.scheduleView[m.scheduleViewCursor].ID
-		if err := schedule.Update(func(s *schedule.Store) error { return s.Remove(id) }); err != nil {
+		if err := schedule.Cancel(id); err != nil {
 			m.status = "cancel error: " + err.Error()
 			return m, nil
 		}
@@ -1271,12 +1269,12 @@ func (m Model) editCmd(channelID, postID, text string) tea.Cmd {
 	}
 }
 
-// scheduleCmd stores a message for later delivery. Delivery happens in the
-// scheduleTick loop while the TUI runs.
-func (m Model) scheduleCmd(channelID, label, text string, at time.Time) tea.Cmd {
+// scheduleCmd stores a message, with copies of its attachments, for later
+// delivery by `mm schedule run` or this TUI's delivery loop.
+func (m Model) scheduleCmd(channelID, label, text string, files []string, at time.Time) tea.Cmd {
 	return func() tea.Msg {
 		err := schedule.Update(func(s *schedule.Store) error {
-			_, err := s.Add(channelID, label, text, at)
+			_, err := s.Add(channelID, label, text, files, at)
 			return err
 		})
 		if err != nil {
@@ -1298,7 +1296,7 @@ func scheduleTickCmd() tea.Cmd {
 func (m Model) deliverDueCmd() tea.Cmd {
 	return func() tea.Msg {
 		out, err := schedule.Deliver(time.Now(), func(it schedule.Item) error {
-			_, err := m.mm.SendToChannelID(m.ctx, it.ChannelID, it.Message)
+			_, err := m.mm.SendFilesToChannelID(m.ctx, it.ChannelID, it.Message, it.Files)
 			return err
 		})
 		return scheduledDeliveredMsg{outcomes: out, err: err}

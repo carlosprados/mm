@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -112,10 +113,11 @@ type editMessageOut struct {
 }
 
 type scheduleMessageIn struct {
-	Channel string `json:"channel,omitempty" jsonschema:"target channel (mutually exclusive with user)"`
-	User    string `json:"user,omitempty" jsonschema:"target username or alias for a DM (mutually exclusive with channel)"`
-	Message string `json:"message" jsonschema:"message body"`
-	At      string `json:"at" jsonschema:"delivery time: RFC3339, \"2006-01-02 15:04\" (local), or a relative \"+2h\""`
+	Channel string   `json:"channel,omitempty" jsonschema:"target channel (mutually exclusive with user)"`
+	User    string   `json:"user,omitempty" jsonschema:"target username or alias for a DM (mutually exclusive with channel)"`
+	Message string   `json:"message,omitempty" jsonschema:"message body (optional when files are attached)"`
+	Files   []string `json:"files,omitempty" jsonschema:"paths of local files to attach, max 10; copied when scheduling (on the host running this MCP server), so later changes to them don't matter"`
+	At      string   `json:"at" jsonschema:"delivery time: RFC3339, \"2006-01-02 15:04\" (local), or a relative \"+2h\""`
 }
 
 type scheduleMessageOut struct {
@@ -130,18 +132,20 @@ type manageScheduledIn struct {
 }
 
 type scheduledEntry struct {
-	ID          string `json:"id"`
-	ScheduledAt string `json:"scheduled_at"`
-	ChannelID   string `json:"channel_id"`
-	Message     string `json:"message"`
+	ID          string   `json:"id"`
+	ScheduledAt string   `json:"scheduled_at"`
+	ChannelID   string   `json:"channel_id"`
+	Message     string   `json:"message"`
+	Files       []string `json:"files,omitempty"` // attachment names
 }
 
 type deliveryEntry struct {
-	ID      string `json:"id"`
-	Label   string `json:"label"`
-	Message string `json:"message"`
-	Sent    bool   `json:"sent"`
-	Error   string `json:"error,omitempty"`
+	ID      string   `json:"id"`
+	Label   string   `json:"label"`
+	Message string   `json:"message"`
+	Files   []string `json:"files,omitempty"`
+	Sent    bool     `json:"sent"`
+	Error   string   `json:"error,omitempty"`
 }
 
 type manageScheduledOut struct {
@@ -299,7 +303,7 @@ func (s *Server) registerTools() {
 	mcpsdk.AddTool(s.srv,
 		&mcpsdk.Tool{
 			Name:        "schedule_message",
-			Description: "Schedule a message for later delivery. Provide either channel or user, plus a delivery time. Stored locally and delivered by mm itself (this server has no scheduled-posts license): by `mm schedule run`, normally from a systemd timer every minute, or by a running `mm tui`.",
+			Description: "Schedule a message for later delivery, optionally with local files attached (copied now). Provide either channel or user, plus a delivery time. Stored locally and delivered by mm itself (this server has no scheduled-posts license): by `mm schedule run`, normally from a systemd timer every minute, or by a running `mm tui`.",
 		},
 		func(ctx context.Context, _ *mcpsdk.CallToolRequest, in scheduleMessageIn) (*mcpsdk.CallToolResult, scheduleMessageOut, error) {
 			at, err := schedule.ParseTime(in.At)
@@ -316,7 +320,7 @@ func (s *Server) registerTools() {
 			}
 			var it schedule.Item
 			err = schedule.Update(func(st *schedule.Store) error {
-				it, err = st.Add(channelID, label, in.Message, at)
+				it, err = st.Add(channelID, label, in.Message, in.Files, at)
 				return err
 			})
 			if err != nil {
@@ -338,12 +342,12 @@ func (s *Server) registerTools() {
 				if in.ID == "" {
 					return nil, manageScheduledOut{}, fmt.Errorf("id is required to cancel")
 				}
-				if err := schedule.Update(func(st *schedule.Store) error { return st.Remove(in.ID) }); err != nil {
+				if err := schedule.Cancel(in.ID); err != nil {
 					return nil, manageScheduledOut{}, err
 				}
 			case "run":
 				res, err := schedule.Deliver(time.Now(), func(it schedule.Item) error {
-					_, err := s.mm.SendToChannelID(ctx, it.ChannelID, it.Message)
+					_, err := s.mm.SendFilesToChannelID(ctx, it.ChannelID, it.Message, it.Files)
 					return err
 				})
 				if err != nil {
@@ -351,7 +355,7 @@ func (s *Server) registerTools() {
 				}
 				out.Delivered = []deliveryEntry{}
 				for _, o := range res {
-					e := deliveryEntry{ID: o.Item.ID, Label: o.Item.Label, Message: o.Item.Message, Sent: o.Err == nil}
+					e := deliveryEntry{ID: o.Item.ID, Label: o.Item.Label, Message: o.Item.Message, Files: baseNames(o.Item.Files), Sent: o.Err == nil}
 					if o.Err != nil {
 						e.Error = o.Err.Error()
 						out.OK = false
@@ -376,6 +380,7 @@ func (s *Server) registerTools() {
 					ScheduledAt: it.At.Format(time.RFC3339),
 					ChannelID:   it.ChannelID,
 					Message:     it.Message,
+					Files:       baseNames(it.Files),
 				})
 			}
 			return nil, out, nil
@@ -505,6 +510,18 @@ func toFileInfos(files []client.Attachment) []fileInfo {
 	out := make([]fileInfo, 0, len(files))
 	for _, f := range files {
 		out = append(out, fileInfo{FileID: f.ID, Name: f.Name, Size: f.Size, Mime: f.MimeType})
+	}
+	return out
+}
+
+// baseNames returns the file names of attachment paths, for listings.
+func baseNames(paths []string) []string {
+	if len(paths) == 0 {
+		return nil
+	}
+	out := make([]string, len(paths))
+	for i, p := range paths {
+		out[i] = filepath.Base(p)
 	}
 	return out
 }

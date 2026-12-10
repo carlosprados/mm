@@ -22,12 +22,19 @@ import (
 
 // Item is one pending message.
 type Item struct {
-	ID        string    `json:"id"`
-	ChannelID string    `json:"channel_id"`
-	Label     string    `json:"label"` // human target, e.g. "dev-backend" or "@alex"
-	Message   string    `json:"message"`
-	At        time.Time `json:"at"`
+	ID        string `json:"id"`
+	ChannelID string `json:"channel_id"`
+	Label     string `json:"label"` // human target, e.g. "dev-backend" or "@alex"
+	Message   string `json:"message"`
+	// Files are the attachments: copies taken at schedule time and kept under
+	// FilesDir()/<id>, so moving or deleting the originals changes nothing.
+	Files []string  `json:"files,omitempty"`
+	At    time.Time `json:"at"`
 }
+
+// MaxFiles mirrors the Mattermost limit on attachments per post (the same
+// value as client.MaxFilesPerPost; client imports this package).
+const MaxFiles = 10
 
 // Store is the on-disk set of pending scheduled messages.
 type Store struct {
@@ -104,10 +111,23 @@ func Update(fn func(*Store) error) error {
 	if err != nil {
 		return err
 	}
-	if err := fn(s); err != nil {
-		return err
+	before := map[string]bool{}
+	for _, it := range s.Items {
+		before[it.ID] = true
 	}
-	return s.Save()
+	err = fn(s)
+	if err == nil {
+		err = s.Save()
+	}
+	if err != nil {
+		// Drop the attachment copies of items added by fn, which are not saved.
+		for _, it := range s.Items {
+			if !before[it.ID] {
+				_ = removeFiles(it.ID)
+			}
+		}
+	}
+	return err
 }
 
 // lock takes the store's lock file (scheduled.json.lock), creating it if needed.
@@ -162,6 +182,7 @@ func Deliver(now time.Time, send func(Item) error) ([]Outcome, error) {
 			if err := s.Save(); err != nil {
 				return fmt.Errorf("sent %s but could not save the schedule: %w", it.ID, err)
 			}
+			_ = removeFiles(it.ID) // sent: the copies are no longer needed
 		}
 		return nil
 	})
@@ -169,20 +190,41 @@ func Deliver(now time.Time, send func(Item) error) ([]Outcome, error) {
 }
 
 // Add appends a pending message. channelID is the resolved delivery target;
-// label is the human-friendly target shown in listings.
-func (s *Store) Add(channelID, label, message string, at time.Time) (Item, error) {
+// label is the human-friendly target shown in listings. files are local paths
+// to attach: they are copied now into FilesDir()/<id>, so the message goes out
+// with the files as they were when it was scheduled. A message body is
+// optional when there is at least one file (same rule as `mm send -f`).
+func (s *Store) Add(channelID, label, message string, files []string, at time.Time) (Item, error) {
 	if channelID == "" {
 		return Item{}, fmt.Errorf("channel is required")
 	}
-	if strings.TrimSpace(message) == "" {
+	if strings.TrimSpace(message) == "" && len(files) == 0 {
 		return Item{}, fmt.Errorf("message is required")
+	}
+	if len(files) > MaxFiles {
+		return Item{}, fmt.Errorf("too many files: %d (Mattermost allows %d per message)", len(files), MaxFiles)
 	}
 	if !at.After(time.Now()) {
 		return Item{}, fmt.Errorf("scheduled time must be in the future")
 	}
 	it := Item{ID: newID(), ChannelID: channelID, Label: label, Message: message, At: at}
+	if len(files) > 0 {
+		copies, err := copyFiles(it.ID, files)
+		if err != nil {
+			return Item{}, err
+		}
+		it.Files = copies
+	}
 	s.Items = append(s.Items, it)
 	return it, nil
+}
+
+// Cancel removes a scheduled message and its attachment copies.
+func Cancel(id string) error {
+	if err := Update(func(s *Store) error { return s.Remove(id) }); err != nil {
+		return err
+	}
+	return removeFiles(id)
 }
 
 // Remove deletes an item by ID; errors if not found.

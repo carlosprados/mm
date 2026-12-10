@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -16,6 +17,7 @@ var (
 	scheduleUser    string
 	scheduleMessage string
 	scheduleAt      string
+	scheduleFiles   []string
 )
 
 var scheduleCmd = &cobra.Command{
@@ -48,13 +50,13 @@ var scheduleAddCmd = &cobra.Command{
 
 		var it schedule.Item
 		err = schedule.Update(func(s *schedule.Store) error {
-			it, err = s.Add(channelID, scheduleTarget(), scheduleMessage, at)
+			it, err = s.Add(channelID, scheduleTarget(), scheduleMessage, scheduleFiles, at)
 			return err
 		})
 		if err != nil {
 			return err
 		}
-		fmt.Printf("Scheduled for %s (id %s).\n", at.Format("2006-01-02 15:04"), it.ID)
+		fmt.Printf("Scheduled for %s (id %s)%s.\n", at.Format("2006-01-02 15:04"), it.ID, filesNote(it.Files))
 		fmt.Println("Note: delivered by `mm schedule run` (timer) or a running `mm tui`.")
 		return nil
 	},
@@ -76,8 +78,8 @@ var scheduleListCmd = &cobra.Command{
 			return nil
 		}
 		for _, it := range items {
-			fmt.Printf("%s  [%s]  %s: %s\n",
-				it.At.Format("2006-01-02 15:04"), it.ID, it.Label, firstLine(it.Message))
+			fmt.Printf("%s  [%s]  %s: %s%s\n",
+				it.At.Format("2006-01-02 15:04"), it.ID, it.Label, firstLine(it.Message), filesNote(it.Files))
 		}
 		return nil
 	},
@@ -89,7 +91,7 @@ var scheduleRmCmd = &cobra.Command{
 	Short:   "Cancel a scheduled message",
 	Args:    cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		if err := schedule.Update(func(s *schedule.Store) error { return s.Remove(args[0]) }); err != nil {
+		if err := schedule.Cancel(args[0]); err != nil {
 			return err
 		}
 		fmt.Println("Scheduled message cancelled.")
@@ -119,17 +121,17 @@ var scheduleRunCmd = &cobra.Command{
 			return err
 		}
 		out, err := schedule.Deliver(time.Now(), func(it schedule.Item) error {
-			_, err := mm.SendToChannelID(ctx, it.ChannelID, it.Message)
+			_, err := mm.SendFilesToChannelID(ctx, it.ChannelID, it.Message, it.Files)
 			return err
 		})
 		failed := 0
 		for _, o := range out {
 			if o.Err != nil {
 				failed++
-				fmt.Printf("failed  [%s]  %s: %s (%v)\n", o.Item.ID, o.Item.Label, firstLine(o.Item.Message), o.Err)
+				fmt.Printf("failed  [%s]  %s: %s%s (%v)\n", o.Item.ID, o.Item.Label, firstLine(o.Item.Message), filesNote(o.Item.Files), o.Err)
 				continue
 			}
-			fmt.Printf("sent    [%s]  %s: %s\n", o.Item.ID, o.Item.Label, firstLine(o.Item.Message))
+			fmt.Printf("sent    [%s]  %s: %s%s\n", o.Item.ID, o.Item.Label, firstLine(o.Item.Message), filesNote(o.Item.Files))
 		}
 		if err != nil {
 			return err
@@ -148,6 +150,18 @@ func scheduleTarget() string {
 	return scheduleChannel
 }
 
+// filesNote names the attachments of a scheduled message, e.g. " [+ a.pdf, b.png]".
+func filesNote(files []string) string {
+	if len(files) == 0 {
+		return ""
+	}
+	names := make([]string, len(files))
+	for i, f := range files {
+		names[i] = filepath.Base(f)
+	}
+	return " [+ " + strings.Join(names, ", ") + "]"
+}
+
 func firstLine(s string) string {
 	if i := strings.IndexByte(s, '\n'); i >= 0 {
 		return s[:i] + " …"
@@ -158,9 +172,9 @@ func firstLine(s string) string {
 func init() {
 	scheduleAddCmd.Flags().StringVarP(&scheduleChannel, "channel", "c", "", "Target channel name")
 	scheduleAddCmd.Flags().StringVarP(&scheduleUser, "user", "u", "", "Target username or alias (DM)")
-	scheduleAddCmd.Flags().StringVarP(&scheduleMessage, "message", "m", "", "Message to send (required)")
+	scheduleAddCmd.Flags().StringVarP(&scheduleMessage, "message", "m", "", "Message to send (optional with -f)")
+	scheduleAddCmd.Flags().StringArrayVarP(&scheduleFiles, "file", "f", nil, "Path to a file to attach (repeatable, max 10); copied now, so later changes to it don't matter")
 	scheduleAddCmd.Flags().StringVar(&scheduleAt, "at", "", "When to deliver: \"2006-01-02 15:04\", RFC3339, or \"+2h\" (required)")
-	scheduleAddCmd.MarkFlagRequired("message")
 	scheduleAddCmd.MarkFlagRequired("at")
 
 	scheduleCmd.AddCommand(scheduleAddCmd, scheduleListCmd, scheduleRmCmd, scheduleRunCmd)
