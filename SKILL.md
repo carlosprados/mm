@@ -1,6 +1,6 @@
 ---
 name: mm
-description: Read and write Mattermost from the shell with the `mm` CLI — read a channel or a DM, search messages across channels and DMs (by text, author, conversation and date), see what is unread across every channel (mentions first, without marking anything read), send messages and DMs with file attachments, edit or delete your own messages, download the files people sent, schedule messages for later, list channels and team members, and manage short aliases for usernames. Also runs as an MCP server (`mm mcp`) with the same functions. Load whenever the task mentions Mattermost, a chat message, a DM or "mensaje directo", a channel like #town-square, a Mattermost permalink (https://host/team/pl/<id>), "qué me he perdido" / catching up on chat, finding what someone said about something ("¿qué dijo X sobre Y?", "busca en Mattermost"), sending or downloading a file through the chat, or writing to a colleague. Use INSTEAD of calling the Mattermost REST API by hand.
+description: Read and write Mattermost from the shell with the `mm` CLI — read a channel or a DM, search messages across channels and DMs (by text, author, conversation and date), see what is unread across every channel (mentions first, without marking anything read), list the conversations waiting for the user's reply, send messages and DMs with file attachments, edit or delete your own messages, download the files people sent, schedule messages for later, list channels and team members, and manage short aliases for usernames. Also runs as an MCP server (`mm mcp`) with the same functions. Load whenever the task mentions Mattermost, a chat message, a DM or "mensaje directo", a channel like #town-square, a Mattermost permalink (https://host/team/pl/<id>), "qué me he perdido" / catching up on chat, "¿a quién tengo que contestar?" / pending replies, finding what someone said about something ("¿qué dijo X sobre Y?", "busca en Mattermost"), sending or downloading a file through the chat, or writing to a colleague. Use INSTEAD of calling the Mattermost REST API by hand.
 ---
 
 # mm — Mattermost from the shell
@@ -81,6 +81,29 @@ humans: `[15:04] @jane.doe: text 📎 informe.pdf (1.2 MB)`.
   either. Only opening a channel in `mm tui` does.
 - System posts (joins, header changes) are skipped by `unread`.
 - `mm channels` and `mm users` print text only (`[type] slug`, `@username  Full Name`).
+
+## Pending replies
+
+```sh
+mm pending                     # who is waiting for you, longest waiting first
+mm pending --older 4h          # only what has waited at least 4 hours (also 30m, 2d)
+mm pending --days 14 -n 2 --json
+```
+
+- A DM or group DM is pending when its latest messages are not the user's; a
+  channel, when someone `@mentioned` the user after the user's last message
+  there. Read or unread does not matter: `mm unread` is what they have not
+  seen, `mm pending` is what they have not answered.
+- `--days` (default 7) bounds how far back it looks; `-n` (default 5) how many of
+  the unanswered messages are shown per conversation, newest kept.
+- DMs with bots and deactivated users are skipped. Only `@username` counts as a
+  mention in channels, not the bare name.
+- Some entries are just closing remarks ("ok", "gracias", 👍). Read them and
+  separate what really needs an answer before you report.
+- Text output: `@alex — waiting 2d 3h (3 messages)` and the messages below. JSON:
+  array of `{channel, type, mention, waiting_since (RFC3339), count, truncated?,
+  permalink, messages: [as mm read]}`. `truncated` means more than 30 recent
+  posts with no reply of the user's, so `count` is a floor.
 
 ## Searching
 
@@ -203,6 +226,7 @@ them instead of the CLI. They follow the same rules as above.
 |---|---|
 | `mm channels` / `mm users` | `list_channels` / `list_users` |
 | `mm read` | `read_channel` (`channel` or `user`, `limit`, `mine_only`; returns `post_id` and `files`) |
+| `mm pending` | `list_pending` (`older`, `days`, `limit`) |
 | `mm search` | `search_messages` (`query`, `from`, `channel` or `user`, `after`/`before`/`on`, `limit`; returns `post_id`, `channel`, `permalink`) |
 | `mm unread` | `list_unread` (`limit`, `mentions_only`, `counts_only`) |
 | `mm send` | `send_message` (`files` are paths on the host running `mm mcp`) |
@@ -232,6 +256,7 @@ Errors go to stderr, prefixed `Error:`, and the exit code is 1.
 | `specify exactly one of channel or user` | Pass `-c` or `-u`, not both, not neither. |
 | `nothing to search` / `specify at most one of channel or user` | `mm search` needs text or a filter, and takes `-c` or `-u`, not both. |
 | `invalid … date` | `mm search` dates are `YYYY-MM-DD`. |
+| `invalid age` | `mm pending --older` takes `30m`, `4h`, `2d`. |
 | `user not found` / `channel not found` | Wrong handle or slug: check `mm users`, `mm alias list`, `mm channels`. |
 | `no message of yours found in this channel` | `edit`/`delete` without `--post` found none of your posts in the last 50. |
 | `… is not a post ID or permalink` | The ref is not 26 characters or a `/pl/` link. |

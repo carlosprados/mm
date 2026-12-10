@@ -94,29 +94,9 @@ func (mm *MM) Search(ctx context.Context, o SearchOptions) ([]SearchHit, error) 
 	if limit <= 0 {
 		limit = DefaultSearchLimit
 	}
-
-	_, offset := time.Now().Zone() // seconds east of UTC: dates mean local days
-	isOr, page := false, 0
-	list, _, err := mm.Client.SearchPostsWithParams(ctx, mm.TeamID, &model.SearchParameter{
-		Terms:          &terms,
-		IsOrSearch:     &isOr,
-		TimeZoneOffset: &offset,
-		Page:           &page,
-		PerPage:        &limit,
-	})
+	posts, err := mm.searchPosts(ctx, terms, limit)
 	if err != nil {
-		return nil, fmt.Errorf("search failed: %w", err)
-	}
-
-	posts := make([]*model.Post, 0, len(list.Order))
-	for _, id := range list.Order {
-		if p := list.Posts[id]; p != nil {
-			posts = append(posts, p)
-		}
-	}
-	sort.SliceStable(posts, func(i, j int) bool { return posts[i].CreateAt > posts[j].CreateAt })
-	if len(posts) > limit {
-		posts = posts[:limit]
+		return nil, err
 	}
 
 	userIDs := make([]string, 0, len(posts))
@@ -155,6 +135,34 @@ func (mm *MM) Search(ctx context.Context, o SearchOptions) ([]SearchHit, error) 
 		})
 	}
 	return hits, nil
+}
+
+// searchPosts runs a raw server search and returns up to limit posts, newest
+// first.
+func (mm *MM) searchPosts(ctx context.Context, terms string, limit int) ([]*model.Post, error) {
+	_, offset := time.Now().Zone() // seconds east of UTC: dates mean local days
+	isOr, page := false, 0
+	list, _, err := mm.Client.SearchPostsWithParams(ctx, mm.TeamID, &model.SearchParameter{
+		Terms:          &terms,
+		IsOrSearch:     &isOr,
+		TimeZoneOffset: &offset,
+		Page:           &page,
+		PerPage:        &limit,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("search failed: %w", err)
+	}
+	posts := make([]*model.Post, 0, len(list.Order))
+	for _, id := range list.Order {
+		if p := list.Posts[id]; p != nil {
+			posts = append(posts, p)
+		}
+	}
+	sort.SliceStable(posts, func(i, j int) bool { return posts[i].CreateAt > posts[j].CreateAt })
+	if len(posts) > limit {
+		posts = posts[:limit]
+	}
+	return posts, nil
 }
 
 // Permalink is the post's shareable link, the same one "Copy link" gives and

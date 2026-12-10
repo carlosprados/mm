@@ -26,6 +26,7 @@ Built against Mattermost Server **11.6.x** using the official
 - List joined channels (public, private, DMs).
 - List team members with their `@username` handle.
 - Read the last *N* messages from a channel **or a DM**, with post IDs (`--ids` / `--json`) so they can be edited.
+- **Pending replies**: the DMs and @mentions waiting for your answer, longest waiting first (`mm pending`, MCP `list_pending`).
 - **Search** messages across channels and DMs by text, author, conversation and date, with permalinks (`mm search`, MCP `search_messages`).
 - **What did I miss**: everything unread across channels and DMs, mentions first (`mm unread`, MCP `list_unread` / `catch_up`) — without marking anything as read.
 - Send a message to a channel **or** a direct message to a user.
@@ -247,6 +248,33 @@ the last `-n`; the output says how many older ones it left out. System posts
 (joins, header changes) are not shown. `--json` emits an array of objects with
 `channel` (the bare slug for `mm read -c`, or `@username` for `-u`), `type`,
 `mentions`, `unread`, `truncated` and `messages` (same fields as `mm read --json`).
+
+### `mm pending` — who is waiting for you
+
+The conversations where someone is waiting for your answer, the longest waiting
+first: DMs and group DMs whose latest messages are not yours, and channels where
+you were `@mentioned` after your last message there. Read or unread does not
+matter. DMs with bots and deactivated users are skipped. Read-only.
+
+| Flag          | Default | Description                                                 |
+|---------------|---------|-------------------------------------------------------------|
+| `--older`     | —       | Only conversations waiting at least this long (`30m`, `4h`, `2d`). |
+| `--days`      | `7`     | Look this many days back.                                   |
+| `-n, --limit` | `5`     | Max unanswered messages shown per conversation.             |
+| `--ids`       | off     | Show each message's post ID.                                |
+| `--json`      | off     | Machine-readable output.                                    |
+
+```bash
+mm pending --older 4h
+# @alexandra.hernandez — waiting 2d 3h (3 messages)
+#   [2026-12-08 09:12] @alexandra.hernandez: ¿Lo revisas cuando puedas?
+#
+# #dev-backend — waiting 5h, @mention
+#   [2026-12-10 07:00] @jane.doe: @you thoughts on the rollout?
+```
+
+`--json` emits `channel`, `type`, `mention`, `waiting_since`, `count`,
+`truncated`, `permalink` and `messages` (same fields as `mm read --json`).
 
 ### `mm search` — find messages
 
@@ -598,6 +626,7 @@ npx @modelcontextprotocol/inspector mm mcp
 | `mm users`       | `list_users`   | `mm://team/users`                           | —                                                         |
 | `mm read` (`-u`, `--ids`, `--mine`, `--json`) | `read_channel` (`user`, `mine_only`) | `mm://channel/{name}/messages?limit={n}` | feeds `summarize_channel`, `draft_reply`, `daily_digest`  |
 | `mm unread` (`--mentions`, `--counts`) | `list_unread` (`mentions_only`, `counts_only`) | `mm://team/unread` | `catch_up`                                 |
+| `mm pending`     | `list_pending`    | —                                        | —                                                         |
 | `mm search`      | `search_messages` | —                                        | —                                                         |
 | `mm send`        | `send_message` | —                                           | —                                                         |
 | `mm edit`        | `edit_message` | —                                           | —                                                         |
@@ -681,6 +710,7 @@ mm/
 │   ├── channels.go
 │   ├── read.go
 │   ├── search.go
+│   ├── pending.go
 │   ├── unread.go
 │   ├── send.go
 │   ├── edit.go
@@ -700,7 +730,8 @@ mm/
     │   ├── messaging.go  — Target, Send, EditPost (shared by CLI/TUI/MCP)
     │   ├── download.go   — Attachment, DownloadFile (shared by CLI/TUI/MCP)
     │   ├── unread.go     — Unread: the "what did I miss" reader (shared by CLI/MCP)
-    │   └── search.go     — Search, BuildSearchTerms, Permalink (shared by CLI/MCP)
+    │   ├── search.go     — Search, BuildSearchTerms, Permalink (shared by CLI/MCP)
+    │   └── pending.go    — Pending, MentionsUser, ParseAge (shared by CLI/MCP)
     ├── config/           — Persisted session (XDG, 0600)
     │   └── config.go
     ├── schedule/         — client-side scheduled messages (XDG, 0600)
@@ -713,7 +744,8 @@ mm/
     │   ├── prompts.go
     │   ├── unread.go     — list_unread, mm://team/unread, catch_up
     │   ├── download.go   — download_file
-    │   └── search.go     — search_messages
+    │   ├── search.go     — search_messages
+    │   └── pending.go    — list_pending
     └── tui/              — interactive terminal UI (Bubble Tea)
         ├── model.go
         ├── update.go
