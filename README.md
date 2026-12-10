@@ -26,6 +26,7 @@ Built against Mattermost Server **11.6.x** using the official
 - List joined channels (public, private, DMs).
 - List team members with their `@username` handle.
 - Read the last *N* messages from a channel **or a DM**, with post IDs (`--ids` / `--json`) so they can be edited.
+- **Search** messages across channels and DMs by text, author, conversation and date, with permalinks (`mm search`, MCP `search_messages`).
 - **What did I miss**: everything unread across channels and DMs, mentions first (`mm unread`, MCP `list_unread` / `catch_up`) — without marking anything as read.
 - Send a message to a channel **or** a direct message to a user.
 - Attach files to a message: `mm send -f`, the TUI (`ctrl+o`) or MCP `send_message.files`.
@@ -246,6 +247,35 @@ the last `-n`; the output says how many older ones it left out. System posts
 (joins, header changes) are not shown. `--json` emits an array of objects with
 `channel` (the bare slug for `mm read -c`, or `@username` for `-u`), `type`,
 `mentions`, `unread`, `truncated` and `messages` (same fields as `mm read --json`).
+
+### `mm search` — find messages
+
+The server's message search, newest first, across every channel and DM you can
+see. The text takes Mattermost's syntax (`"exact phrase"`, `-excluded`,
+`prefix*`); the flags add the usual filters. Read-only.
+
+| Flag            | Default | Description                                                    |
+|-----------------|---------|----------------------------------------------------------------|
+| `--from`        | —       | Only messages by this user (username or alias).                |
+| `-c, --channel` | —       | Only in this channel (slug).                                   |
+| `-u, --user`    | —       | Only in the DM with this user (username or alias).             |
+| `--after`       | —       | After this day, `YYYY-MM-DD` (the day itself excluded).        |
+| `--before`      | —       | Before this day, `YYYY-MM-DD` (the day itself excluded).       |
+| `--on`          | —       | On this day, `YYYY-MM-DD`.                                     |
+| `-n, --limit`   | `20`    | Max results.                                                   |
+| `--ids`         | off     | Show each message's post ID.                                   |
+| `--json`        | off     | Machine-readable output.                                       |
+
+```bash
+mm search '"release notes"' --from alex --after 2026-12-01
+# [2026-12-03 10:21] #dev-backend @alex: release notes for 2.4 are up
+mm search -u alex factura
+mm search --from alex --on 2026-12-03 --json
+```
+
+The server matches whole words (or prefixes with `*`) and ignores English
+stopwords. Dates are local days. `--json` emits the `mm read --json` fields plus
+`channel` (slug, or `@username` for a DM), `channel_type` and `permalink`.
 
 ### `mm send` — send a message (with optional attachments)
 
@@ -568,6 +598,7 @@ npx @modelcontextprotocol/inspector mm mcp
 | `mm users`       | `list_users`   | `mm://team/users`                           | —                                                         |
 | `mm read` (`-u`, `--ids`, `--mine`, `--json`) | `read_channel` (`user`, `mine_only`) | `mm://channel/{name}/messages?limit={n}` | feeds `summarize_channel`, `draft_reply`, `daily_digest`  |
 | `mm unread` (`--mentions`, `--counts`) | `list_unread` (`mentions_only`, `counts_only`) | `mm://team/unread` | `catch_up`                                 |
+| `mm search`      | `search_messages` | —                                        | —                                                         |
 | `mm send`        | `send_message` | —                                           | —                                                         |
 | `mm edit`        | `edit_message` | —                                           | —                                                         |
 | `mm delete` / `rm` | `delete_message` | —                                        | —                                                         |
@@ -649,6 +680,7 @@ mm/
 │   ├── whoami.go
 │   ├── channels.go
 │   ├── read.go
+│   ├── search.go
 │   ├── unread.go
 │   ├── send.go
 │   ├── edit.go
@@ -667,7 +699,8 @@ mm/
     │   ├── mattermost.go
     │   ├── messaging.go  — Target, Send, EditPost (shared by CLI/TUI/MCP)
     │   ├── download.go   — Attachment, DownloadFile (shared by CLI/TUI/MCP)
-    │   └── unread.go     — Unread: the "what did I miss" reader (shared by CLI/MCP)
+    │   ├── unread.go     — Unread: the "what did I miss" reader (shared by CLI/MCP)
+    │   └── search.go     — Search, BuildSearchTerms, Permalink (shared by CLI/MCP)
     ├── config/           — Persisted session (XDG, 0600)
     │   └── config.go
     ├── schedule/         — client-side scheduled messages (XDG, 0600)
@@ -679,7 +712,8 @@ mm/
     │   ├── resources.go
     │   ├── prompts.go
     │   ├── unread.go     — list_unread, mm://team/unread, catch_up
-    │   └── download.go   — download_file
+    │   ├── download.go   — download_file
+    │   └── search.go     — search_messages
     └── tui/              — interactive terminal UI (Bubble Tea)
         ├── model.go
         ├── update.go
