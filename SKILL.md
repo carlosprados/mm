@@ -1,6 +1,6 @@
 ---
 name: mm
-description: Read and write Mattermost from the shell with the `mm` CLI — read a channel or a DM, search messages across channels and DMs (by text, author, conversation and date), see what is unread across every channel (mentions first, without marking anything read), list the conversations waiting for the user's reply, send messages and DMs with file attachments, react to messages with emoji, edit or delete your own messages, download the files people sent, schedule messages for later, list channels and team members, and manage short aliases for usernames. Also runs as an MCP server (`mm mcp`) with the same functions. Load whenever the task mentions Mattermost, a chat message, a DM or "mensaje directo", a channel like #town-square, a Mattermost permalink (https://host/team/pl/<id>), "qué me he perdido" / catching up on chat, "¿a quién tengo que contestar?" / pending replies, finding what someone said about something ("¿qué dijo X sobre Y?", "busca en Mattermost"), sending or downloading a file through the chat, or writing to a colleague. Use INSTEAD of calling the Mattermost REST API by hand.
+description: Read and write Mattermost from the shell with the `mm` CLI — read a channel or a DM, search messages across channels and DMs (by text, author, conversation and date), see what is unread across every channel (mentions first, without marking anything read), list the conversations waiting for the user's reply, send messages and DMs with file attachments, react to messages with emoji, edit or delete your own messages, download the files people sent, schedule messages for later, show or set the user's status (do not disturb until a time, custom status), list channels and team members, and manage short aliases for usernames. Also runs as an MCP server (`mm mcp`) with the same functions. Load whenever the task mentions Mattermost, a chat message, a DM or "mensaje directo", a channel like #town-square, a Mattermost permalink (https://host/team/pl/<id>), "qué me he perdido" / catching up on chat, "¿a quién tengo que contestar?" / pending replies, "no molestar" / DND / estado / custom status, finding what someone said about something ("¿qué dijo X sobre Y?", "busca en Mattermost"), sending or downloading a file through the chat, or writing to a colleague. Use INSTEAD of calling the Mattermost REST API by hand.
 ---
 
 # mm — Mattermost from the shell
@@ -213,6 +213,27 @@ runs. Overdue messages go out when the TUI next starts. Tell the user so: a
 scheduled message does not go out at its time unless the TUI is open. Scheduled
 messages are text only, with no attachments.
 
+## Status
+
+```sh
+mm status                                           # presence, DND end, custom status
+mm status dnd --until 13:00                         # silence notifications until then
+mm status dnd --until +90m --text "Concentrado" --emoji headphones
+mm status --text "En reunión" --emoji calendar --until 11:30
+mm status online --clear                            # back, custom status removed
+```
+
+- Presence is `online`, `away`, `dnd` or `offline`; the custom status (`--text`,
+  `--emoji`, default 💬) is independent, and one call can set both. `--until`
+  ends DND and the custom status set in that call; without it they last until
+  changed. Times as in scheduling: `15:04` (today), `2006-01-02 15:04`, RFC3339
+  or `+2h`. `--clear` removes the custom status.
+- Everyone sees the status: set it only when the user asks. It prints the
+  resulting status (`dnd until 13:00` / `🎧 Concentrado (until 13:00)`); `--json`
+  gives `{status, dnd_until?, custom?: {emoji, text, expires?}}`.
+- An invalid change (unknown status, end time already past) is refused before
+  anything is sent.
+
 ## Aliases
 
 ```sh
@@ -235,6 +256,7 @@ them instead of the CLI. They follow the same rules as above.
 | `mm channels` / `mm users` | `list_channels` / `list_users` |
 | `mm read` | `read_channel` (`channel` or `user`, `limit`, `mine_only`; returns `post_id` and `files`) |
 | `mm pending` | `list_pending` (`older`, `days`, `limit`) |
+| `mm status` | `get_status`, `set_status` (`status`, `until`, `text`, `emoji`, `clear_custom`) |
 | `mm react` | `react_message` (`emoji`; `post_id` or `channel`/`user`; `remove`) |
 | `mm search` | `search_messages` (`query`, `from`, `channel` or `user`, `after`/`before`/`on`, `limit`; returns `post_id`, `channel`, `permalink`) |
 | `mm unread` | `list_unread` (`limit`, `mentions_only`, `counts_only`) |
@@ -266,6 +288,7 @@ Errors go to stderr, prefixed `Error:`, and the exit code is 1.
 | `nothing to search` / `specify at most one of channel or user` | `mm search` needs text or a filter, and takes `-c` or `-u`, not both. |
 | `invalid … date` | `mm search` dates are `YYYY-MM-DD`. |
 | `invalid age` | `mm pending --older` takes `30m`, `4h`, `2d`. |
+| `unknown status` / `already past` / `applies to dnd or to a custom status` | `mm status`: presence is online, away, dnd or offline; `--until` must be in the future and goes with `dnd` or `--text`/`--emoji`. |
 | `unknown emoji` | Not a system emoji nor a custom one of the server: try the glyph or another name. |
 | `no message from anyone else in the last 50 posts` | `mm react -c/-u` found nobody else's message: use `--post`. |
 | `user not found` / `channel not found` | Wrong handle or slug: check `mm users`, `mm alias list`, `mm channels`. |

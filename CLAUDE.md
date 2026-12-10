@@ -50,6 +50,7 @@ Mapping table (keep in sync with the code):
 | `mm users`             | `list_users`      | `mm://team/users`                            | —                                               |
 | `mm read -c X\|-u U -n N` (`--ids`/`--mine`/`--json`) | `read_channel` (`user`, `mine_only`; returns `post_id` and `files`) | `mm://channel/{name}/messages?limit=N` | feeds `summarize_channel`, `draft_reply`, `daily_digest` |
 | `mm unread` (`--mentions`/`--counts`/`--ids`/`--json`) | `list_unread` (`mentions_only`, `counts_only`) | `mm://team/unread` | `catch_up` |
+| `mm status [online\|away\|dnd\|offline]` (`--until`, `--text`, `--emoji`, `--clear`, `--json`) | `get_status` / `set_status` (`status`, `until`, `text`, `emoji`, `clear_custom`) | — | — |
 | `mm react <emoji>` (`--post` id/permalink \| `-c X\|-u U`, `--remove`) | `react_message` (`emoji`, `post_id`/`channel`/`user`, `remove`) | — | — |
 | `mm pending` (`--older 4h`/`--days`/`-n`/`--ids`/`--json`) | `list_pending` (`older`, `days`, `limit`) | — | — |
 | `mm search [text] --from U -c X\|-u U --after/--before/--on D` (`--ids`/`--json`) | `search_messages` (`query`, …; returns `channel`, `permalink`) | _none: a parameterised search has no stable URI_ | — |
@@ -84,6 +85,7 @@ mm/
 │   ├── channels.go    — `mm channels`
 │   ├── read.go        — `mm read -c <channel>|-u <user> [-n N] [--ids|--mine|--json]`
 │   ├── unread.go      — `mm unread [-n N] [--mentions|--counts|--ids|--json]` — what did I miss
+│   ├── status.go      — `mm status [presence] [--until T] [--text S --emoji E|--clear]` — show or set status
 │   ├── react.go       — `mm react <emoji> [--post <id|permalink>|-c X|-u U] [--remove]`
 │   ├── pending.go     — `mm pending [--older D] [--days N] [-n N]` — who is waiting for your reply
 │   ├── search.go      — `mm search [text] [--from U] [-c X|-u U] [--after|--before|--on D]` — server search
@@ -113,6 +115,7 @@ mm/
     │   ├── read.go        — Message, ReadMessages (Since/SkipSystem), OwnPostIDs/NthOwnPostID (shared reader)
     │   ├── unread.go      — Unread (read-only: never marks read), ChannelTypeLabel
     │   ├── search.go      — Search (newest first), BuildSearchTerms (query modifiers), Permalink
+    │   ├── status.go      — GetStatus, SetStatus (presence + custom status), StatusChange.Validate (nothing sent if invalid)
     │   ├── react.go       — ReactTo (latest message from others or --post), EmojiName (SystemEmojis + server custom), Unreact
     │   ├── pending.go     — Pending (DMs not answered + @mentions after your last post), MentionsUser, ParseAge
     │   └── messaging.go   — Target, ResolveChannelID, Send(Files), EditPost (shared by CLI/TUI/MCP)
@@ -123,14 +126,15 @@ mm/
     │   └── time.go        — ParseTime (shared by CLI/TUI/MCP)
     ├── mcp/
     │   ├── server.go      — wires up tools/resources/prompts
-    │   ├── tools.go       — 10 tools (+ list_unread, download_file, search_messages, list_pending, react_message in their own files)
+    │   ├── tools.go       — 10 tools (+ list_unread, download_file, search_messages, list_pending, react_message, get_status, set_status in their own files)
     │   ├── resources.go   — 4 resources (3 fixed + 1 templated)
     │   ├── prompts.go     — 3 prompts (+ catch_up in unread.go)
     │   ├── unread.go      — list_unread tool, mm://team/unread, catch_up prompt
     │   ├── download.go    — download_file tool
     │   ├── search.go      — search_messages tool
     │   ├── pending.go     — list_pending tool
-    │   └── react.go       — react_message tool
+    │   ├── react.go       — react_message tool
+    │   └── status.go      — get_status, set_status tools
     └── tui/               — interactive terminal UI (Bubble Tea)
         ├── model.go       — root model, focus, channelItem, edit/alias/emoji state
         ├── update.go      — Update loop + async tea.Cmds (polling), layout
