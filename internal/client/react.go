@@ -155,3 +155,14 @@ func (mm *MM) ReactTo(ctx context.Context, o ReactOptions) (ReactResult, error) 
 	}
 	return ReactResult{Emoji: emoji, Message: msg}, nil
 }
+
+// EmojiGlyph renders an emoji name for a terminal: the glyph of a system
+// emoji, ":name:" for anything else (a custom emoji has no glyph).
+func EmojiGlyph(name string) string {
+	if cp, ok := model.SystemEmojis[name]; ok {
+		if g := codepointGlyph(cp); g != "" {
+			return g
+		}
+	}
+	return ":" + name + ":"
+}

@@ -30,6 +30,7 @@ Built against Mattermost Server **11.6.x** using the official
 - **Search** messages across channels and DMs by text, author, conversation and date, with permalinks (`mm search`, MCP `search_messages`).
 - **What did I miss**: everything unread across channels and DMs, mentions first (`mm unread`, MCP `list_unread` / `catch_up`) — without marking anything as read.
 - Send a message to a channel **or** a direct message to a user.
+- Show or set your status: do not disturb until a time, custom status (`mm status`, MCP `get_status` / `set_status`).
 - React to a message with an emoji (glyph, name or custom): `mm react`, MCP `react_message`, the TUI (`+`).
 - Attach files to a message: `mm send -f`, the TUI (`ctrl+o`) or MCP `send_message.files`.
 - Download the files people send you: `mm download`, the TUI (`i`) or MCP `download_file` — never overwrites.
@@ -276,6 +277,21 @@ mm pending --older 4h
 
 `--json` emits `channel`, `type`, `mention`, `waiting_since`, `count`,
 `truncated`, `permalink` and `messages` (same fields as `mm read --json`).
+
+### `mm status` — presence, do not disturb, custom status
+
+Without arguments, shows your status. With one (`online`, `away`, `dnd`,
+`offline`) sets your presence; `dnd --until` silences notifications until then.
+`--text` / `--emoji` set the custom status next to your name (emoji defaults to
+💬) and `--until` also ends it; `--clear` removes it. Both can go in one call.
+Times: `15:04` (today), `2006-01-02 15:04`, RFC3339 or `+2h`.
+
+```bash
+mm status dnd --until 13:00 --text "Concentrado" --emoji headphones
+# dnd until 13:00
+# 🎧 Concentrado (until 13:00)
+mm status online --clear
+```
 
 ### `mm react` — react with an emoji
 
@@ -642,6 +658,7 @@ npx @modelcontextprotocol/inspector mm mcp
 | `mm users`       | `list_users`   | `mm://team/users`                           | —                                                         |
 | `mm read` (`-u`, `--ids`, `--mine`, `--json`) | `read_channel` (`user`, `mine_only`) | `mm://channel/{name}/messages?limit={n}` | feeds `summarize_channel`, `draft_reply`, `daily_digest`  |
 | `mm unread` (`--mentions`, `--counts`) | `list_unread` (`mentions_only`, `counts_only`) | `mm://team/unread` | `catch_up`                                 |
+| `mm status`      | `get_status`, `set_status` | —                               | —                                                         |
 | `mm react`       | `react_message`   | —                                        | —                                                         |
 | `mm pending`     | `list_pending`    | —                                        | —                                                         |
 | `mm search`      | `search_messages` | —                                        | —                                                         |
@@ -729,6 +746,7 @@ mm/
 │   ├── search.go
 │   ├── pending.go
 │   ├── react.go
+│   ├── status.go
 │   ├── unread.go
 │   ├── send.go
 │   ├── edit.go
@@ -750,7 +768,8 @@ mm/
     │   ├── unread.go     — Unread: the "what did I miss" reader (shared by CLI/MCP)
     │   ├── search.go     — Search, BuildSearchTerms, Permalink (shared by CLI/MCP)
     │   ├── pending.go    — Pending, MentionsUser, ParseAge (shared by CLI/MCP)
-    │   └── react.go      — ReactTo, EmojiName (shared by CLI/MCP)
+    │   ├── react.go      — ReactTo, EmojiName, EmojiGlyph (shared by CLI/MCP)
+    │   └── status.go     — GetStatus, SetStatus, StatusChange.Validate (shared by CLI/MCP)
     ├── config/           — Persisted session (XDG, 0600)
     │   └── config.go
     ├── schedule/         — client-side scheduled messages (XDG, 0600)
@@ -765,7 +784,8 @@ mm/
     │   ├── download.go   — download_file
     │   ├── search.go     — search_messages
     │   ├── pending.go    — list_pending
-    │   └── react.go      — react_message
+    │   ├── react.go      — react_message
+    │   └── status.go     — get_status, set_status
     └── tui/              — interactive terminal UI (Bubble Tea)
         ├── model.go
         ├── update.go
