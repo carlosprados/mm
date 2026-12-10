@@ -58,7 +58,7 @@ Mapping table (keep in sync with the code):
 | `mm edit …` (`--post` id/permalink, `--nth`) | `edit_message` (`post_id`, `nth`) | —                          | —                                               |
 | `mm delete\|rm …` (confirms, `-y` skips) | `delete_message` (requires `confirm: true`) | —                | —                                               |
 | `mm download\|dl <post\|permalink\|file>… \| -c X\|-u U` (`-o dir`) | `download_file` (`file_id`/`post_id`/`channel`/`user`, `dir`) | — | —                          |
-| `mm schedule add`      | `schedule_message`| —                                            | —                                               |
+| `mm schedule add` (`-f` files) | `schedule_message` (`files`) | —                                            | —                                               |
 | `mm schedule list/rm/run` | `manage_scheduled` (`list`, `cancel`, `run`) | —                                            | —                                               |
 | `mm alias add/rm/list` | `manage_alias`    | —                                            | —                                               |
 | `mm whoami`            | `whoami`          | —                                            | —                                               |
@@ -123,6 +123,7 @@ mm/
     │   └── config.go      — XDG-aware credential persistence (0600)
     ├── schedule/
     │   ├── schedule.go    — client-side scheduled-message store (scheduled.json, 0600); Update (file lock), Deliver (ordered, once)
+    │   ├── files.go       — attachment copies under $XDG_DATA_HOME/mm/scheduled/<id>/ (copied at Add, removed when sent/cancelled)
     │   ├── lock_unix.go / lock_windows.go — exclusive lock on scheduled.json.lock
     │   └── time.go        — ParseTime (shared by CLI/TUI/MCP)
     ├── mcp/
@@ -241,8 +242,8 @@ TUI extras that stay leveled with the other surfaces:
   upload applies). `ctrl+s` then sends via `client.SendFilesToChannelID` — a body
   is optional, like `mm send -f`. Confirming an empty prompt clears the queue;
   the queue is also dropped on channel switch. Refused while editing (Mattermost
-  edits can't change attachments) and for `ctrl+t` (the schedule store holds text
-  only, same as CLI/MCP). Chosen key: `ctrl+o` is *not* bound by the composer
+  edits can't change attachments). `ctrl+t` schedules the message together with
+  the queue (copies taken by `schedule.Store.Add`, same as CLI/MCP). Chosen key: `ctrl+o` is *not* bound by the composer
   textarea, unlike `ctrl+u`/`ctrl+k`.
 - **Schedule** the composed message with `ctrl+t` (same store as `mm schedule` /
   `schedule_message`). This server has no scheduled-posts license, so delivery
