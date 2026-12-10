@@ -5,6 +5,7 @@ import (
 	"github.com/mattermost/mattermost/server/public/model"
 
 	"github.com/carlosprados/mm/internal/client"
+	"github.com/carlosprados/mm/internal/schedule"
 )
 
 // --- WebSocket (real-time) ---
@@ -110,12 +111,10 @@ type scheduledMsg struct {
 	err  error
 }
 
-// scheduledDeliveredMsg reports the outcome of delivering a due scheduled item.
+// scheduledDeliveredMsg reports one delivery run: what was sent and what failed.
 type scheduledDeliveredMsg struct {
-	id        string
-	label     string
-	channelID string
-	err       error
+	outcomes []schedule.Outcome
+	err      error // the run itself failed (store unreadable, lock)
 }
 
 // scheduleTickMsg drives the scheduled-message delivery loop.

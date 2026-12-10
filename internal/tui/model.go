@@ -74,9 +74,9 @@ type Model struct {
 	emojiIndex   int
 	emojiQuery   string
 
-	// deliveringIDs tracks scheduled items currently being sent, so the delivery
-	// loop doesn't dispatch the same item twice.
-	deliveringIDs map[string]bool
+	// delivering is set while a delivery run is in flight, so ticks don't stack
+	// runs (the store lock would serialise them anyway).
+	delivering bool
 
 	// WebSocket real-time updates (replaces message polling).
 	ws          *client.WSConn
@@ -316,7 +316,6 @@ func New(ctx context.Context, mm *client.MM) Model {
 		styleName:     styleName,
 		focus:         focusSidebar,
 		limit:         defaultLimit,
-		deliveringIDs: map[string]bool{},
 		status:        "Select a channel · enter opens · ? for help",
 	}
 }
