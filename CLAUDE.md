@@ -50,6 +50,7 @@ Mapping table (keep in sync with the code):
 | `mm users`             | `list_users`      | `mm://team/users`                            | —                                               |
 | `mm read -c X\|-u U -n N` (`--ids`/`--mine`/`--json`) | `read_channel` (`user`, `mine_only`; returns `post_id` and `files`) | `mm://channel/{name}/messages?limit=N` | feeds `summarize_channel`, `draft_reply`, `daily_digest` |
 | `mm unread` (`--mentions`/`--counts`/`--ids`/`--json`) | `list_unread` (`mentions_only`, `counts_only`) | `mm://team/unread` | `catch_up` |
+| `mm pending` (`--older 4h`/`--days`/`-n`/`--ids`/`--json`) | `list_pending` (`older`, `days`, `limit`) | — | — |
 | `mm search [text] --from U -c X\|-u U --after/--before/--on D` (`--ids`/`--json`) | `search_messages` (`query`, …; returns `channel`, `permalink`) | _none: a parameterised search has no stable URI_ | — |
 | `mm send …` (`-f` files) | `send_message` (`files`) | —                                     | —                                               |
 | `mm edit …` (`--post` id/permalink, `--nth`) | `edit_message` (`post_id`, `nth`) | —                          | —                                               |
@@ -82,6 +83,7 @@ mm/
 │   ├── channels.go    — `mm channels`
 │   ├── read.go        — `mm read -c <channel>|-u <user> [-n N] [--ids|--mine|--json]`
 │   ├── unread.go      — `mm unread [-n N] [--mentions|--counts|--ids|--json]` — what did I miss
+│   ├── pending.go     — `mm pending [--older D] [--days N] [-n N]` — who is waiting for your reply
 │   ├── search.go      — `mm search [text] [--from U] [-c X|-u U] [--after|--before|--on D]` — server search
 │   ├── send.go        — `mm send [-c <channel>|-u <username>] -m <message>`
 │   ├── edit.go        — `mm edit [-c <channel>|-u <username>] [--post <id|permalink>|--nth N] -m <message>`
@@ -109,6 +111,7 @@ mm/
     │   ├── read.go        — Message, ReadMessages (Since/SkipSystem), OwnPostIDs/NthOwnPostID (shared reader)
     │   ├── unread.go      — Unread (read-only: never marks read), ChannelTypeLabel
     │   ├── search.go      — Search (newest first), BuildSearchTerms (query modifiers), Permalink
+    │   ├── pending.go     — Pending (DMs not answered + @mentions after your last post), MentionsUser, ParseAge
     │   └── messaging.go   — Target, ResolveChannelID, Send(Files), EditPost (shared by CLI/TUI/MCP)
     ├── config/
     │   └── config.go      — XDG-aware credential persistence (0600)
@@ -117,12 +120,13 @@ mm/
     │   └── time.go        — ParseTime (shared by CLI/TUI/MCP)
     ├── mcp/
     │   ├── server.go      — wires up tools/resources/prompts
-    │   ├── tools.go       — 10 tools (+ list_unread, download_file, search_messages in their own files)
+    │   ├── tools.go       — 10 tools (+ list_unread, download_file, search_messages, list_pending in their own files)
     │   ├── resources.go   — 4 resources (3 fixed + 1 templated)
     │   ├── prompts.go     — 3 prompts (+ catch_up in unread.go)
     │   ├── unread.go      — list_unread tool, mm://team/unread, catch_up prompt
     │   ├── download.go    — download_file tool
-    │   └── search.go      — search_messages tool
+    │   ├── search.go      — search_messages tool
+    │   └── pending.go     — list_pending tool
     └── tui/               — interactive terminal UI (Bubble Tea)
         ├── model.go       — root model, focus, channelItem, edit/alias/emoji state
         ├── update.go      — Update loop + async tea.Cmds (polling), layout
