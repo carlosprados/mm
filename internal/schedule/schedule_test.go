@@ -9,16 +9,16 @@ func TestAddValidation(t *testing.T) {
 	s := &Store{}
 	future := time.Now().Add(time.Hour)
 
-	if _, err := s.Add("", "lbl", "hi", future); err == nil {
+	if _, err := s.Add("", "lbl", "hi", nil, future); err == nil {
 		t.Error("empty channel should error")
 	}
-	if _, err := s.Add("ch", "lbl", "   ", future); err == nil {
+	if _, err := s.Add("ch", "lbl", "   ", nil, future); err == nil {
 		t.Error("blank message should error")
 	}
-	if _, err := s.Add("ch", "lbl", "hi", time.Now().Add(-time.Minute)); err == nil {
+	if _, err := s.Add("ch", "lbl", "hi", nil, time.Now().Add(-time.Minute)); err == nil {
 		t.Error("past time should error")
 	}
-	it, err := s.Add("ch", "lbl", "hi", future)
+	it, err := s.Add("ch", "lbl", "hi", nil, future)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,10 +59,10 @@ func TestSortedAndRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	if _, err := s.Add("c", "later", "b", now.Add(2*time.Hour)); err != nil {
+	if _, err := s.Add("c", "later", "b", nil, now.Add(2*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Add("c", "sooner", "a", now.Add(time.Hour)); err != nil {
+	if _, err := s.Add("c", "sooner", "a", nil, now.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Save(); err != nil {

@@ -12,6 +12,7 @@ import (
 func useTempStore(t *testing.T, items ...Item) {
 	t.Helper()
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	if err := (&Store{Items: items}).Save(); err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +135,7 @@ func TestUpdateKeepsConcurrentAdds(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			err := Update(func(s *Store) error {
-				_, err := s.Add("c", "lbl", "hi", time.Now().Add(time.Hour))
+				_, err := s.Add("c", "lbl", "hi", nil, time.Now().Add(time.Hour))
 				return err
 			})
 			if err != nil {

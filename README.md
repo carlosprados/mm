@@ -459,10 +459,18 @@ The whole file is held in memory while downloading.
 ```bash
 mm schedule add -c dev-backend -m "Buenos días, recordad la demo" --at "2026-06-09 09:00"
 mm schedule add -u alex -m "Te llamo en un rato" --at "+2h"
+mm schedule add -u alex -m "El informe" -f informe.pdf -f datos.csv --at "09:00"
 mm schedule list
 mm schedule rm <id>
 mm schedule run      # send what is due now (prints nothing when nothing is due)
 ```
+
+**Attachments** (`-f`, repeatable, max 10; the body is optional with files) are
+**copied when you schedule** into `$XDG_DATA_HOME/mm/scheduled/<id>/` (default
+`~/.local/share/mm/scheduled/`), so the message goes out with the files as they
+were, even if you edit, move or delete the originals. The copies are removed once
+the message is sent or cancelled. Empty files, directories and missing paths are
+rejected when scheduling, not at delivery.
 
 Delivery guarantees:
 - messages due at the same time go out in the order they were scheduled;
@@ -599,8 +607,9 @@ The footer shows what's queued (`[2 files: a.png, b.pdf]`); `ctrl+s` sends
 message + attachments, and the body may be empty. Confirming an **empty** prompt
 clears the queue, `esc` just closes it, and switching channel drops it. Paths are
 checked as you add them (missing files, directories and empty files are rejected
-right away), max 10 files per message. Attachments can't be added to an edit, and
-scheduled messages carry text only — both are the same limits as `mm send`.
+right away), max 10 files per message. Attachments can't be added to an edit
+(the same limit as `mm edit`). `ctrl+t` schedules the message **with** its queued
+attachments, like `mm schedule add -f`.
 
 | Key             | Action                                                       |
 |-----------------|--------------------------------------------------------------|

@@ -203,6 +203,7 @@ untrusted: do not run or open them with an interpreter.
 ```sh
 mm schedule add -u alex -m "Recuerda la demo" --at "2026-06-09 09:00"
 mm schedule add -c dev-backend -m "…" --at "+2h"      # also RFC3339, or "15:04" today
+mm schedule add -u alex -m "El informe" -f informe.pdf --at "09:00"   # -f repeatable, max 10
 mm schedule list                                       # pending, with ids
 mm schedule rm <id>
 mm schedule run                                        # send what is due now, then exit
@@ -218,7 +219,11 @@ tell the user the message will not go out at its time. Messages due at the same
 time go out in the order they were scheduled, so a conversation split into
 several messages arrives in order; a failed one stays scheduled and holds back
 the later ones to the same conversation. Overdue messages go out on the next run.
-Scheduled messages are text only, with no attachments.
+Attachments (`-f`; MCP `files`) are copied when scheduling, so the message goes
+out with the files as they were then, even if the originals change or are
+deleted; with files the body is optional. Bad paths (missing, empty, directory,
+more than 10) are rejected when scheduling. `mm schedule list` shows the
+attached file names as `[+ a.pdf, b.png]`.
 
 ## Status
 
