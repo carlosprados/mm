@@ -59,7 +59,7 @@ Mapping table (keep in sync with the code):
 | `mm delete\|rm …` (confirms, `-y` skips) | `delete_message` (requires `confirm: true`) | —                | —                                               |
 | `mm download\|dl <post\|permalink\|file>… \| -c X\|-u U` (`-o dir`) | `download_file` (`file_id`/`post_id`/`channel`/`user`, `dir`) | — | —                          |
 | `mm schedule add` (`-f` files) | `schedule_message` (`files`) | —                                            | —                                               |
-| `mm schedule list/rm/run` | `manage_scheduled` (`list`, `cancel`, `run`) | —                                            | —                                               |
+| `mm schedule list/rm/run` (`--max-late`) | `manage_scheduled` (`list`, `cancel`, `run`, `max_late`) | —                                            | —                                               |
 | `mm alias add/rm/list` | `manage_alias`    | —                                            | —                                               |
 | `mm whoami`            | `whoami`          | —                                            | —                                               |
 | `mm login` / `logout`  | _intentionally not exposed_ — auth is host-side, the MCP server reuses the saved session | — | — |
@@ -251,7 +251,8 @@ TUI extras that stay leveled with the other surfaces:
   `mm schedule run` (a systemd user timer every minute), by `manage_scheduled`
   `run`, and by the TUI's delivery loop (`scheduleTickCmd` → `deliverDueCmd`)
   while it runs. Same-time items go out in scheduling order, each is removed as
-  soon as it is sent, a failure holds back the rest of that conversation, and
+  soon as it is sent, a failure or an expiry (more than `DefaultMaxLate`, 2h,
+  overdue: kept as `Expired`, not sent) holds back the rest of that conversation, and
   every store change goes through `schedule.Update` under a file lock.
 `internal/tui/emoji.go` holds the emoji dataset + search; it is a TUI-only
 input affordance (the resulting text is sent like any other), so it needs no

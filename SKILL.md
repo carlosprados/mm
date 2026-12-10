@@ -207,6 +207,7 @@ mm schedule add -u alex -m "El informe" -f informe.pdf --at "09:00"   # -f repea
 mm schedule list                                       # pending, with ids
 mm schedule rm <id>
 mm schedule run                                        # send what is due now, then exit
+mm schedule run --max-late 0                           # also send expired ones (no lateness limit)
 ```
 
 **Delivery is client-side** (the server has no scheduled-posts license): `add`
@@ -218,7 +219,11 @@ too. Before promising that a message will go out, check that something delivers:
 tell the user the message will not go out at its time. Messages due at the same
 time go out in the order they were scheduled, so a conversation split into
 several messages arrives in order; a failed one stays scheduled and holds back
-the later ones to the same conversation. Overdue messages go out on the next run.
+the later ones to the same conversation. Overdue messages go out on the next run,
+but only up to **2 hours late** (`--max-late`): past that (the machine was off at
+the time) the message is not sent, `mm schedule list` shows it as `EXPIRED`, and it
+holds back the rest of its conversation. Tell the user and let them choose:
+`mm schedule rm <id>` drops it, `mm schedule run --max-late 0` sends it anyway.
 Attachments (`-f`; MCP `files`) are copied when scheduling, so the message goes
 out with the files as they were then, even if the originals change or are
 deleted; with files the body is optional. Bad paths (missing, empty, directory,

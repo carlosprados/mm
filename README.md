@@ -463,6 +463,7 @@ mm schedule add -u alex -m "El informe" -f informe.pdf -f datos.csv --at "09:00"
 mm schedule list
 mm schedule rm <id>
 mm schedule run      # send what is due now (prints nothing when nothing is due)
+mm schedule run --max-late 0   # no lateness limit: also sends expired messages
 ```
 
 **Attachments** (`-f`, repeatable, max 10; the body is optional with files) are
@@ -477,6 +478,10 @@ Delivery guarantees:
 - each one leaves the store as soon as it is sent, so a crash never sends it twice;
 - a failed message stays for the next run, and later messages to the same
   conversation wait behind it, so a conversation never arrives out of order;
+- a message more than **2 hours** overdue (`--max-late`, e.g. the machine was off
+  at its time) is **not sent**: it stays, shown as `EXPIRED` by `mm schedule list`,
+  and holds back the rest of its conversation. `mm schedule rm <id>` drops it;
+  `mm schedule run --max-late 0` sends it anyway. Expiry is logged once;
 - every change to the store is made under a file lock, so the timer, the TUI,
   the CLI and the MCP server can run at the same time.
 

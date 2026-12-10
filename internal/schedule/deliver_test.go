@@ -3,6 +3,7 @@ package schedule
 import (
 	"errors"
 	"fmt"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -30,7 +31,7 @@ func TestDeliverOrderAndRemoval(t *testing.T) {
 	)
 
 	var sent []string
-	out, err := Deliver(now, func(it Item) error { sent = append(sent, it.Message); return nil })
+	out, err := Deliver(now, 0, func(it Item) error { sent = append(sent, it.Message); return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +58,7 @@ func TestDeliverFailureHoldsTheConversation(t *testing.T) {
 	)
 
 	var sent []string
-	out, err := Deliver(now, func(it Item) error {
+	out, err := Deliver(now, 0, func(it Item) error {
 		if it.ID == "a2" {
 			return errors.New("boom")
 		}
@@ -104,7 +105,7 @@ func TestDeliverConcurrentRunsSendOnce(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, err := Deliver(now, func(it Item) error {
+			_, err := Deliver(now, 0, func(it Item) error {
 				mu.Lock()
 				count[it.ID]++
 				mu.Unlock()
@@ -147,5 +148,72 @@ func TestUpdateKeepsConcurrentAdds(t *testing.T) {
 	s, _ := Load()
 	if len(s.Items) != 20 {
 		t.Errorf("items = %d, want 20: an Update lost another's change", len(s.Items))
+	}
+}
+
+func TestDeliverMaxLate(t *testing.T) {
+	now := time.Now()
+	useTempStore(t,
+		Item{ID: "old1", ChannelID: "a", Message: "Buenos días", At: now.Add(-5 * time.Hour)},
+		Item{ID: "new1", ChannelID: "a", Message: "and then", At: now.Add(-time.Minute)},
+		Item{ID: "ok", ChannelID: "b", Message: "fresh", At: now.Add(-time.Hour)},
+	)
+	var sent []string
+	send := func(it Item) error { sent = append(sent, it.ID); return nil }
+
+	out, err := Deliver(now, 2*time.Hour, send)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(sent); got != "[ok]" {
+		t.Errorf("sent %s, want [ok]: old1 expired and new1 must wait behind it", got)
+	}
+	expired := 0
+	for _, o := range out {
+		if o.Expired {
+			expired++
+			if o.Item.ID != "old1" {
+				t.Errorf("expired %s, want old1", o.Item.ID)
+			}
+		}
+	}
+	if expired != 1 {
+		t.Errorf("expired outcomes = %d, want 1", expired)
+	}
+	s, _ := Load()
+	for _, it := range s.Items {
+		if it.ID == "old1" && !it.Expired {
+			t.Error("old1 not marked expired in the store")
+		}
+	}
+
+	// The next run reports nothing new: expiry is reported once.
+	sent = nil
+	out, _ = Deliver(now.Add(time.Minute), 2*time.Hour, send)
+	if len(out) != 0 || len(sent) != 0 {
+		t.Errorf("second run: outcomes %+v, sent %v; want nothing", out, sent)
+	}
+
+	// No limit: everything goes, in order.
+	out, _ = Deliver(now.Add(2*time.Minute), 0, send)
+	if got := fmt.Sprint(sent); got != "[old1 new1]" {
+		t.Errorf("with no limit sent %s, want [old1 new1]", got)
+	}
+	if s, _ := Load(); len(s.Items) != 0 {
+		t.Errorf("store not empty: %+v", s.Items)
+	}
+}
+
+func TestDeliverNothingDueLeavesStoreUntouched(t *testing.T) {
+	useTempStore(t, Item{ID: "f", ChannelID: "c", Message: "later", At: time.Now().Add(time.Hour)})
+	p, _ := Path()
+	before, _ := os.Stat(p)
+	time.Sleep(10 * time.Millisecond)
+	if _, err := Deliver(time.Now(), DefaultMaxLate, func(Item) error { t.Error("sent"); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := os.Stat(p)
+	if !after.ModTime().Equal(before.ModTime()) {
+		t.Error("a run with nothing due rewrote the store")
 	}
 }
