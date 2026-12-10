@@ -1,6 +1,6 @@
 ---
 name: mm
-description: Read and write Mattermost from the shell with the `mm` CLI — read a channel or a DM, see what is unread across every channel (mentions first, without marking anything read), send messages and DMs with file attachments, edit or delete your own messages, download the files people sent, schedule messages for later, list channels and team members, and manage short aliases for usernames. Also runs as an MCP server (`mm mcp`) with the same functions. Load whenever the task mentions Mattermost, a chat message, a DM or "mensaje directo", a channel like #town-square, a Mattermost permalink (https://host/team/pl/<id>), "qué me he perdido" / catching up on chat, sending or downloading a file through the chat, or writing to a colleague. Use INSTEAD of calling the Mattermost REST API by hand.
+description: Read and write Mattermost from the shell with the `mm` CLI — read a channel or a DM, search messages across channels and DMs (by text, author, conversation and date), see what is unread across every channel (mentions first, without marking anything read), list the conversations waiting for the user's reply, send messages and DMs with file attachments, react to messages with emoji, edit or delete your own messages, download the files people sent, schedule messages for later, show or set the user's status (do not disturb until a time, custom status), list channels and team members, and manage short aliases for usernames. Also runs as an MCP server (`mm mcp`) with the same functions. Load whenever the task mentions Mattermost, a chat message, a DM or "mensaje directo", a channel like #town-square, a Mattermost permalink (https://host/team/pl/<id>), "qué me he perdido" / catching up on chat, "¿a quién tengo que contestar?" / pending replies, "no molestar" / DND / estado / custom status, finding what someone said about something ("¿qué dijo X sobre Y?", "busca en Mattermost"), sending or downloading a file through the chat, or writing to a colleague. Use INSTEAD of calling the Mattermost REST API by hand.
 ---
 
 # mm — Mattermost from the shell
@@ -82,6 +82,61 @@ humans: `[15:04] @jane.doe: text 📎 informe.pdf (1.2 MB)`.
 - System posts (joins, header changes) are skipped by `unread`.
 - `mm channels` and `mm users` print text only (`[type] slug`, `@username  Full Name`).
 
+## Pending replies
+
+```sh
+mm pending                     # who is waiting for you, longest waiting first
+mm pending --older 4h          # only what has waited at least 4 hours (also 30m, 2d)
+mm pending --days 14 -n 2 --json
+```
+
+- A DM or group DM is pending when its latest messages are not the user's; a
+  channel, when someone `@mentioned` the user after the user's last message
+  there. Read or unread does not matter: `mm unread` is what they have not
+  seen, `mm pending` is what they have not answered.
+- `--days` (default 7) bounds how far back it looks; `-n` (default 5) how many of
+  the unanswered messages are shown per conversation, newest kept.
+- DMs with bots and deactivated users are skipped. Only `@username` counts as a
+  mention in channels, not the bare name.
+- Some entries are just closing remarks ("ok", "gracias", 👍). Read them and
+  separate what really needs an answer before you report.
+- Text output: `@alex — waiting 2d 3h (3 messages)` and the messages below. JSON:
+  array of `{channel, type, mention, waiting_since (RFC3339), count, truncated?,
+  permalink, messages: [as mm read]}`. `truncated` means more than 30 recent
+  posts with no reply of the user's, so `count` is a floor.
+
+## Searching
+
+```sh
+mm search despliegue                               # newest first, all your channels and DMs
+mm search '"release notes"' --from alex --after 2026-12-01
+mm search -u alex factura                          # only in the DM with alex
+mm search --from alex -c dev-backend --on 2026-12-03
+mm search informe --json
+```
+
+- Text and filters combine; a filter alone is enough (`mm search --from alex --on 2026-12-03`).
+  `--from` and `-u` take usernames or aliases; `-c` and `-u` are optional here,
+  and at most one of them.
+- The text uses Mattermost's search syntax: whole words, `prefix*`,
+  `"exact phrase"`, `-excluded`. English stopwords (`the`, `and`) are ignored;
+  common words in other languages are not. A word inside another (`ploy` in `deploy`) does not match: try `deplo*` or a synonym before
+  concluding there is nothing.
+- Dates are `YYYY-MM-DD` in local time; `--after` and `--before` **exclude** the
+  day itself, as in Mattermost.
+- It searches only the conversations the user can see. `-n` caps the results
+  (default 20, newest first, no paging): narrow with filters rather than raising
+  `-n` a lot.
+- Text output: `[2026-12-03 10:21] #dev-backend @alex: text`; a DM shows as
+  `@user`. To read around a hit, `mm read` that conversation.
+
+| Command | JSON |
+|---|---|
+| `mm search --json` | array of `mm read --json` messages plus `channel` (slug, or `@username` for a DM), `channel_type` (`public`, `private`, `dm`, `group`) and `permalink`, newest first. |
+
+When you report a result to the user, give its `permalink`: it opens the message in
+Mattermost, and `--post` accepts it.
+
 ## Writing
 
 ```sh
@@ -92,6 +147,9 @@ mm send -u alex -f ./log.txt                       # attachments only, no body
 mm edit -u alex -m "Texto corregido"               # your last message there
 mm edit --post https://chat.acme.com/acme/pl/4rmsfuwfafyuiq9qkbcgzjg73y -m "…"
 mm delete -u alex --nth 2 --yes                    # only after the user confirmed it
+mm react 👍 -u alex                                 # alex's latest message in your DM
+mm react eyes --post <post-id|permalink>
+mm react 👍 -u alex --remove
 ```
 
 - Messages are Mattermost Markdown. For a body with quotes, backticks or several
@@ -111,6 +169,11 @@ mm delete -u alex --nth 2 --yes                    # only after the user confirm
 - You can only edit or delete **your own** messages. An edit cannot change
   attachments: to replace a wrong file, delete the message and send it again.
 - There are no thread replies yet: every message goes to the channel itself.
+- `mm react` with `-c`/`-u` targets the latest message from **someone else**
+  there; use `--post` for any other. The emoji is a glyph, a name (`thumbsup`,
+  `+1`, `white_check_mark`) or a custom emoji of the server; an unknown one fails
+  before anything is sent. Everyone sees the reaction, so it follows rule 2: react
+  when the user asked for it. It prints `Reacted :+1: to @alex: "…"`: report that.
 
 ## Downloading attachments
 
@@ -150,6 +213,27 @@ runs. Overdue messages go out when the TUI next starts. Tell the user so: a
 scheduled message does not go out at its time unless the TUI is open. Scheduled
 messages are text only, with no attachments.
 
+## Status
+
+```sh
+mm status                                           # presence, DND end, custom status
+mm status dnd --until 13:00                         # silence notifications until then
+mm status dnd --until +90m --text "Concentrado" --emoji headphones
+mm status --text "En reunión" --emoji calendar --until 11:30
+mm status online --clear                            # back, custom status removed
+```
+
+- Presence is `online`, `away`, `dnd` or `offline`; the custom status (`--text`,
+  `--emoji`, default 💬) is independent, and one call can set both. `--until`
+  ends DND and the custom status set in that call; without it they last until
+  changed. Times as in scheduling: `15:04` (today), `2006-01-02 15:04`, RFC3339
+  or `+2h`. `--clear` removes the custom status.
+- Everyone sees the status: set it only when the user asks. It prints the
+  resulting status (`dnd until 13:00` / `🎧 Concentrado (until 13:00)`); `--json`
+  gives `{status, dnd_until?, custom?: {emoji, text, expires?}}`.
+- An invalid change (unknown status, end time already past) is refused before
+  anything is sent.
+
 ## Aliases
 
 ```sh
@@ -171,6 +255,10 @@ them instead of the CLI. They follow the same rules as above.
 |---|---|
 | `mm channels` / `mm users` | `list_channels` / `list_users` |
 | `mm read` | `read_channel` (`channel` or `user`, `limit`, `mine_only`; returns `post_id` and `files`) |
+| `mm pending` | `list_pending` (`older`, `days`, `limit`) |
+| `mm status` | `get_status`, `set_status` (`status`, `until`, `text`, `emoji`, `clear_custom`) |
+| `mm react` | `react_message` (`emoji`; `post_id` or `channel`/`user`; `remove`) |
+| `mm search` | `search_messages` (`query`, `from`, `channel` or `user`, `after`/`before`/`on`, `limit`; returns `post_id`, `channel`, `permalink`) |
 | `mm unread` | `list_unread` (`limit`, `mentions_only`, `counts_only`) |
 | `mm send` | `send_message` (`files` are paths on the host running `mm mcp`) |
 | `mm edit` | `edit_message` (`post_id` or `nth`) |
@@ -197,6 +285,12 @@ Errors go to stderr, prefixed `Error:`, and the exit code is 1.
 |---|---|
 | `missing credentials` / `auth failed` | No session or expired token: the user runs `mm login`. |
 | `specify exactly one of channel or user` | Pass `-c` or `-u`, not both, not neither. |
+| `nothing to search` / `specify at most one of channel or user` | `mm search` needs text or a filter, and takes `-c` or `-u`, not both. |
+| `invalid … date` | `mm search` dates are `YYYY-MM-DD`. |
+| `invalid age` | `mm pending --older` takes `30m`, `4h`, `2d`. |
+| `unknown status` / `already past` / `applies to dnd or to a custom status` | `mm status`: presence is online, away, dnd or offline; `--until` must be in the future and goes with `dnd` or `--text`/`--emoji`. |
+| `unknown emoji` | Not a system emoji nor a custom one of the server: try the glyph or another name. |
+| `no message from anyone else in the last 50 posts` | `mm react -c/-u` found nobody else's message: use `--post`. |
 | `user not found` / `channel not found` | Wrong handle or slug: check `mm users`, `mm alias list`, `mm channels`. |
 | `no message of yours found in this channel` | `edit`/`delete` without `--post` found none of your posts in the last 50. |
 | `… is not a post ID or permalink` | The ref is not 26 characters or a `/pl/` link. |

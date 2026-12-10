@@ -26,8 +26,12 @@ Built against Mattermost Server **11.6.x** using the official
 - List joined channels (public, private, DMs).
 - List team members with their `@username` handle.
 - Read the last *N* messages from a channel **or a DM**, with post IDs (`--ids` / `--json`) so they can be edited.
+- **Pending replies**: the DMs and @mentions waiting for your answer, longest waiting first (`mm pending`, MCP `list_pending`).
+- **Search** messages across channels and DMs by text, author, conversation and date, with permalinks (`mm search`, MCP `search_messages`).
 - **What did I miss**: everything unread across channels and DMs, mentions first (`mm unread`, MCP `list_unread` / `catch_up`) — without marking anything as read.
 - Send a message to a channel **or** a direct message to a user.
+- Show or set your status: do not disturb until a time, custom status (`mm status`, MCP `get_status` / `set_status`).
+- React to a message with an emoji (glyph, name or custom): `mm react`, MCP `react_message`, the TUI (`+`).
 - Attach files to a message: `mm send -f`, the TUI (`ctrl+o`) or MCP `send_message.files`.
 - Download the files people send you: `mm download`, the TUI (`i`) or MCP `download_file` — never overwrites.
 - Resolves user IDs to `@usernames` in batch — no opaque UUIDs.
@@ -246,6 +250,92 @@ the last `-n`; the output says how many older ones it left out. System posts
 (joins, header changes) are not shown. `--json` emits an array of objects with
 `channel` (the bare slug for `mm read -c`, or `@username` for `-u`), `type`,
 `mentions`, `unread`, `truncated` and `messages` (same fields as `mm read --json`).
+
+### `mm pending` — who is waiting for you
+
+The conversations where someone is waiting for your answer, the longest waiting
+first: DMs and group DMs whose latest messages are not yours, and channels where
+you were `@mentioned` after your last message there. Read or unread does not
+matter. DMs with bots and deactivated users are skipped. Read-only.
+
+| Flag          | Default | Description                                                 |
+|---------------|---------|-------------------------------------------------------------|
+| `--older`     | —       | Only conversations waiting at least this long (`30m`, `4h`, `2d`). |
+| `--days`      | `7`     | Look this many days back.                                   |
+| `-n, --limit` | `5`     | Max unanswered messages shown per conversation.             |
+| `--ids`       | off     | Show each message's post ID.                                |
+| `--json`      | off     | Machine-readable output.                                    |
+
+```bash
+mm pending --older 4h
+# @alexandra.hernandez — waiting 2d 3h (3 messages)
+#   [2026-12-08 09:12] @alexandra.hernandez: ¿Lo revisas cuando puedas?
+#
+# #dev-backend — waiting 5h, @mention
+#   [2026-12-10 07:00] @jane.doe: @you thoughts on the rollout?
+```
+
+`--json` emits `channel`, `type`, `mention`, `waiting_since`, `count`,
+`truncated`, `permalink` and `messages` (same fields as `mm read --json`).
+
+### `mm status` — presence, do not disturb, custom status
+
+Without arguments, shows your status. With one (`online`, `away`, `dnd`,
+`offline`) sets your presence; `dnd --until` silences notifications until then.
+`--text` / `--emoji` set the custom status next to your name (emoji defaults to
+💬) and `--until` also ends it; `--clear` removes it. Both can go in one call.
+Times: `15:04` (today), `2006-01-02 15:04`, RFC3339 or `+2h`.
+
+```bash
+mm status dnd --until 13:00 --text "Concentrado" --emoji headphones
+# dnd until 13:00
+# 🎧 Concentrado (until 13:00)
+mm status online --clear
+```
+
+### `mm react` — react with an emoji
+
+Adds your reaction to the latest message from someone else in a channel (`-c`)
+or DM (`-u`), or to any post with `--post` (ID or permalink). `--remove` takes it
+away. The emoji is a glyph (`👍`), a name (`thumbsup`, `+1`), `:name:` or a
+custom emoji of the server; names come from Mattermost's own emoji set, so an
+unknown one is refused before anything is sent.
+
+```bash
+mm react 👍 -u alexandra.hernandez
+# Reacted :+1: to @alexandra.hernandez: "¿Lo revisas cuando puedas?"
+mm react white_check_mark --post https://chat.acme.com/acme/pl/4rmsfuwfafyuiq9qkbcgzjg73y
+mm react 👍 -u alexandra.hernandez --remove
+```
+
+### `mm search` — find messages
+
+The server's message search, newest first, across every channel and DM you can
+see. The text takes Mattermost's syntax (`"exact phrase"`, `-excluded`,
+`prefix*`); the flags add the usual filters. Read-only.
+
+| Flag            | Default | Description                                                    |
+|-----------------|---------|----------------------------------------------------------------|
+| `--from`        | —       | Only messages by this user (username or alias).                |
+| `-c, --channel` | —       | Only in this channel (slug).                                   |
+| `-u, --user`    | —       | Only in the DM with this user (username or alias).             |
+| `--after`       | —       | After this day, `YYYY-MM-DD` (the day itself excluded).        |
+| `--before`      | —       | Before this day, `YYYY-MM-DD` (the day itself excluded).       |
+| `--on`          | —       | On this day, `YYYY-MM-DD`.                                     |
+| `-n, --limit`   | `20`    | Max results.                                                   |
+| `--ids`         | off     | Show each message's post ID.                                   |
+| `--json`        | off     | Machine-readable output.                                       |
+
+```bash
+mm search '"release notes"' --from alex --after 2026-12-01
+# [2026-12-03 10:21] #dev-backend @alex: release notes for 2.4 are up
+mm search -u alex factura
+mm search --from alex --on 2026-12-03 --json
+```
+
+The server matches whole words (or prefixes with `*`) and ignores English
+stopwords. Dates are local days. `--json` emits the `mm read --json` fields plus
+`channel` (slug, or `@username` for a DM), `channel_type` and `permalink`.
 
 ### `mm send` — send a message (with optional attachments)
 
@@ -568,6 +658,10 @@ npx @modelcontextprotocol/inspector mm mcp
 | `mm users`       | `list_users`   | `mm://team/users`                           | —                                                         |
 | `mm read` (`-u`, `--ids`, `--mine`, `--json`) | `read_channel` (`user`, `mine_only`) | `mm://channel/{name}/messages?limit={n}` | feeds `summarize_channel`, `draft_reply`, `daily_digest`  |
 | `mm unread` (`--mentions`, `--counts`) | `list_unread` (`mentions_only`, `counts_only`) | `mm://team/unread` | `catch_up`                                 |
+| `mm status`      | `get_status`, `set_status` | —                               | —                                                         |
+| `mm react`       | `react_message`   | —                                        | —                                                         |
+| `mm pending`     | `list_pending`    | —                                        | —                                                         |
+| `mm search`      | `search_messages` | —                                        | —                                                         |
 | `mm send`        | `send_message` | —                                           | —                                                         |
 | `mm edit`        | `edit_message` | —                                           | —                                                         |
 | `mm delete` / `rm` | `delete_message` | —                                        | —                                                         |
@@ -649,6 +743,10 @@ mm/
 │   ├── whoami.go
 │   ├── channels.go
 │   ├── read.go
+│   ├── search.go
+│   ├── pending.go
+│   ├── react.go
+│   ├── status.go
 │   ├── unread.go
 │   ├── send.go
 │   ├── edit.go
@@ -667,7 +765,11 @@ mm/
     │   ├── mattermost.go
     │   ├── messaging.go  — Target, Send, EditPost (shared by CLI/TUI/MCP)
     │   ├── download.go   — Attachment, DownloadFile (shared by CLI/TUI/MCP)
-    │   └── unread.go     — Unread: the "what did I miss" reader (shared by CLI/MCP)
+    │   ├── unread.go     — Unread: the "what did I miss" reader (shared by CLI/MCP)
+    │   ├── search.go     — Search, BuildSearchTerms, Permalink (shared by CLI/MCP)
+    │   ├── pending.go    — Pending, MentionsUser, ParseAge (shared by CLI/MCP)
+    │   ├── react.go      — ReactTo, EmojiName, EmojiGlyph (shared by CLI/MCP)
+    │   └── status.go     — GetStatus, SetStatus, StatusChange.Validate (shared by CLI/MCP)
     ├── config/           — Persisted session (XDG, 0600)
     │   └── config.go
     ├── schedule/         — client-side scheduled messages (XDG, 0600)
@@ -679,7 +781,11 @@ mm/
     │   ├── resources.go
     │   ├── prompts.go
     │   ├── unread.go     — list_unread, mm://team/unread, catch_up
-    │   └── download.go   — download_file
+    │   ├── download.go   — download_file
+    │   ├── search.go     — search_messages
+    │   ├── pending.go    — list_pending
+    │   ├── react.go      — react_message
+    │   └── status.go     — get_status, set_status
     └── tui/              — interactive terminal UI (Bubble Tea)
         ├── model.go
         ├── update.go
