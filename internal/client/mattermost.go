@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 
@@ -19,6 +20,8 @@ type MM struct {
 	URL      string
 	// Source describes where credentials came from: "env" or "config".
 	Source string
+	// Auth is AuthToken or AuthSession (see login.go).
+	Auth string
 }
 
 // New builds an authenticated MM client. Precedence:
@@ -28,12 +31,23 @@ type MM struct {
 //
 // The function calls GetMe() to validate the token before returning.
 func New(ctx context.Context) (*MM, error) {
-	url, token, team, source, err := resolveCredentials()
+	url, token, team, source, auth, err := resolveCredentials()
 	if err != nil {
 		return nil, err
 	}
-	return NewWithCredentials(ctx, url, token, team, source)
+	mm, err := NewWithCredentials(ctx, url, token, team, source)
+	if err != nil {
+		if auth == AuthSession && errors.Is(err, errUnauthorized) {
+			return nil, fmt.Errorf("your mm session has expired or was revoked: run 'mm login --password' again (a Personal Access Token does not expire)")
+		}
+		return nil, err
+	}
+	mm.Auth = auth
+	return mm, nil
 }
+
+// errUnauthorized marks a token the server rejected (HTTP 401).
+var errUnauthorized = errors.New("unauthorized")
 
 // NewWithCredentials builds an authenticated client from explicit credentials.
 // Used by `mm login` to validate before persisting.
@@ -45,8 +59,11 @@ func NewWithCredentials(ctx context.Context, url, token, team, source string) (*
 	c := model.NewAPIv4Client(url)
 	c.SetToken(token)
 
-	user, _, err := c.GetMe(ctx, "")
+	user, resp, err := c.GetMe(ctx, "")
 	if err != nil {
+		if isUnauthorized(resp) {
+			return nil, fmt.Errorf("auth failed: %w: %w", errUnauthorized, err)
+		}
 		return nil, fmt.Errorf("auth failed: %w", err)
 	}
 
@@ -56,6 +73,7 @@ func NewWithCredentials(ctx context.Context, url, token, team, source string) (*
 		Username: user.Username,
 		URL:      url,
 		Source:   source,
+		Auth:     AuthToken,
 	}
 
 	if team != "" {
@@ -70,7 +88,8 @@ func NewWithCredentials(ctx context.Context, url, token, team, source string) (*
 	return mm, nil
 }
 
-func resolveCredentials() (url, token, team, source string, err error) {
+func resolveCredentials() (url, token, team, source, auth string, err error) {
+	auth = AuthToken
 	url = os.Getenv("MM_URL")
 	token = os.Getenv("MM_TOKEN")
 	team = os.Getenv("MM_TEAM")
@@ -81,7 +100,7 @@ func resolveCredentials() (url, token, team, source string, err error) {
 	if url == "" || token == "" {
 		cfg, cerr := config.Load()
 		if cerr != nil {
-			return "", "", "", "", cerr
+			return "", "", "", "", "", cerr
 		}
 		if cfg != nil {
 			if url == "" {
@@ -89,6 +108,9 @@ func resolveCredentials() (url, token, team, source string, err error) {
 			}
 			if token == "" {
 				token = cfg.Token
+				if cfg.Auth == AuthSession {
+					auth = AuthSession
+				}
 			}
 			if team == "" {
 				team = cfg.Team
@@ -102,9 +124,9 @@ func resolveCredentials() (url, token, team, source string, err error) {
 	}
 
 	if url == "" || token == "" {
-		return "", "", "", "", fmt.Errorf("not authenticated: run 'mm login' or set MM_URL and MM_TOKEN")
+		return "", "", "", "", "", fmt.Errorf("not authenticated: run 'mm login' or set MM_URL and MM_TOKEN")
 	}
-	return url, token, team, source, nil
+	return url, token, team, source, auth, nil
 }
 
 // GetDirectChannelWith returns the DM channel ID between the current user and another user.

@@ -23,8 +23,16 @@ var whoamiCmd = &cobra.Command{
 			fmt.Printf("  team:   %s\n", mm.TeamName)
 		}
 		fmt.Printf("  source: %s\n", mm.Source)
+		fmt.Printf("  auth:   %s\n", authLabel(mm.Auth))
 		return nil
 	},
+}
+
+func authLabel(auth string) string {
+	if auth == client.AuthSession {
+		return "password session (expires; renew with 'mm login --password')"
+	}
+	return "token"
 }
 
 func init() {
