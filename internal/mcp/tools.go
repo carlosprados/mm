@@ -180,6 +180,7 @@ type whoamiOut struct {
 	URL      string `json:"url"`
 	Team     string `json:"team,omitempty"`
 	Source   string `json:"source"`
+	Auth     string `json:"auth"` // "token" or "session" (from a password login; it expires)
 }
 
 func (s *Server) registerTools() {
@@ -457,6 +458,7 @@ func (s *Server) registerTools() {
 				URL:      s.mm.URL,
 				Team:     s.mm.TeamName,
 				Source:   s.mm.Source,
+				Auth:     s.mm.Auth,
 			}, nil
 		},
 	)

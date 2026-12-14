@@ -30,7 +30,11 @@ task build  # or: go build -o bin/mm .
 Two ways, with this precedence:
 
 1. **Saved session** — `mm login` writes `$XDG_CONFIG_HOME/mm/config.json`
-   (mode `0600`). Default for human users.
+   (mode `0600`). Default for human users. It holds a Personal Access Token, or,
+   with `mm login --password` (username/email + password + MFA code), the
+   session token the server issues (`client.PasswordLogin`, `auth: "session"`
+   in the config). That session expires: `client.New` then says so and points
+   to `mm login --password`, and `mm logout` revokes it on the server.
 2. **Environment variables** — `MM_URL`, `MM_TOKEN`, `MM_TEAM`. Override the
    saved session, useful for CI / one-off shells.
 
@@ -98,7 +102,7 @@ mm/
 │   ├── schedule.go    — `mm schedule add|list|rm|run` — client-side scheduled posts; `run` delivers what is due
 │   ├── users.go       — `mm users`
 │   ├── alias.go       — `mm alias add|rm|list` — short handles → usernames
-│   ├── login.go       — `mm login` interactive auth + persisted session
+│   ├── login.go       — `mm login [--password]` interactive auth (token or password session) + persisted session
 │   ├── logout.go      — `mm logout`
 │   ├── whoami.go      — `mm whoami`
 │   ├── mcp.go         — `mm mcp` → MCP server on stdio
@@ -109,6 +113,7 @@ mm/
     │   └── alias.go       — alias→username store (aliases.json, 0644), Resolve()
     ├── client/
     │   ├── mattermost.go  — MM struct, New(), env+config precedence
+    │   ├── login.go       — PasswordLogin (session token, MFA), Logout, AuthToken/AuthSession
     │   ├── files.go       — UploadFiles (attachments), MaxFilesPerPost
     │   ├── download.go    — Attachment (from post metadata), Resolve/LastAttachments, DownloadFile (no-overwrite, .part), DefaultDownloadDir (XDG)
     │   ├── postref.go     — ParsePostRef: post ID or permalink → post ID

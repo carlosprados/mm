@@ -98,6 +98,10 @@ Requires Go **1.25.8+**.
 
 Once you have the token, [log in](#first-time-setup-mm-login).
 
+**No Personal Access Token?** Log in with your password instead (see
+[below](#without-a-token-mm-login---password)); it works, but the session
+expires.
+
 ---
 
 ## First-time setup: `mm login`
@@ -131,9 +135,37 @@ mm login --url https://chat.acme.com --team acme
 To check or remove the active session:
 
 ```bash
-mm whoami
+mm whoami     # user, server, team, and how you authenticated
 mm logout
 ```
+
+### Without a token: `mm login --password`
+
+If you cannot create a Personal Access Token (the server does not allow them,
+or your account lacks the permission), log in with your username or email and
+password. Accounts with multi-factor authentication are asked for the code:
+
+```text
+$ mm login --password --url https://chat.acme.com --team acme
+Username or email: jane.doe
+Password:
+MFA code:
+✓ Logged in as @jane.doe at https://chat.acme.com (team: acme)
+```
+
+`mm` stores the **session token** the server issues, not your password. Trade-offs:
+
+- the session **expires** with the server's session length (System Console →
+  Sessions), and then every command, and the delivery of scheduled messages,
+  fails with `your mm session has expired…` until you run `mm login --password`
+  again. A Personal Access Token does not expire, so prefer it when you can;
+- `mm logout` also revokes the session on the server;
+- the password is never a flag, so it stays out of your shell history: it is
+  prompted, read from `$MM_PASSWORD`, or read from stdin when piped
+  (`--user` and `--mfa` are flags);
+- accounts that sign in through **SSO** (GitLab, SAML, OAuth) have no password.
+  For them, `mm login --token` also accepts the `MMAUTHTOKEN` cookie of a browser
+  session, which expires the same way.
 
 ### Alternative: environment variables
 
