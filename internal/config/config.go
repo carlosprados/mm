@@ -14,6 +14,10 @@ type Config struct {
 	URL   string `json:"url"`
 	Token string `json:"token"`
 	Team  string `json:"team"`
+	// Auth is how the token was obtained: "token" (given to mm, normally a
+	// Personal Access Token; also the meaning of an empty value) or "session"
+	// (`mm login --password`; it expires).
+	Auth string `json:"auth,omitempty"`
 }
 
 // Path returns the absolute path to the config file. It honors $XDG_CONFIG_HOME

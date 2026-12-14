@@ -19,6 +19,12 @@ Credentials come from `mm login` (saved in `$XDG_CONFIG_HOME/mm/config.json`)
 or from `MM_URL`, `MM_TOKEN`, `MM_TEAM`. Never run `mm login` yourself, never
 ask for a token in the chat and never edit the config: if a command fails with
 `missing credentials` or `auth failed`, tell the user to run `mm login`.
+`mm login` takes a Personal Access Token; `mm login --password` (username or
+email + password, + MFA code) is for users who cannot create one. A password
+session **expires**, and then every command and every scheduled delivery fails
+until the user logs in again: `mm whoami` shows `auth: password session`, and the
+error says `session has expired … run 'mm login --password' again`. When that
+happens, tell the user; do not try to log in for them.
 
 ## Rules before writing anything
 
@@ -301,6 +307,7 @@ Errors go to stderr, prefixed `Error:`, and the exit code is 1.
 | Message | Meaning / what to do |
 |---|---|
 | `missing credentials` / `auth failed` | No session or expired token: the user runs `mm login`. |
+| `your mm session has expired or was revoked` | The password session ended: the user runs `mm login --password` (or switches to a token with `mm login`). Scheduled messages wait, and expire after 2h. |
 | `specify exactly one of channel or user` | Pass `-c` or `-u`, not both, not neither. |
 | `nothing to search` / `specify at most one of channel or user` | `mm search` needs text or a filter, and takes `-c` or `-u`, not both. |
 | `invalid … date` | `mm search` dates are `YYYY-MM-DD`. |
